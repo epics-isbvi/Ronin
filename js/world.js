@@ -11,6 +11,10 @@
 const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
+// Swap keyboard wording for touch wording in every on-screen string.
+const nativeFillText = ctx.fillText.bind(ctx);
+ctx.fillText = (text, ...rest) => nativeFillText(window.RoninInput.adapt(text), ...rest);
+
 const GAME_WIDTH = 320;
 const GAME_HEIGHT = 240;
 
@@ -249,13 +253,16 @@ const equipmentDefinitions = {
         "fathers-sword": { tier: 2, color: "#8c8f94" },
         "samurai-sword": { tier: 3, color: "#dfe4ea" },
         "shogun-sword": { tier: 4, color: "#d4b350" },
-        "oni-blade": { tier: 5, color: "#c0392b" }
+        "oni-blade": { tier: 5, color: "#c0392b" },
+        "kaga-blade": { tier: 6, color: "#7fd6e0" }
     },
     armor: {
         "leather-armor": { tier: 1, color: "#7a4c2a" },
         "warrior-armor": { tier: 2, color: "#9ba0a8" },
         "samurai-armor": { tier: 3, color: "#4d6ea8" },
-        "shogun-armor": { tier: 4, color: "#7a1d35" }
+        "shogun-armor": { tier: 4, color: "#7a1d35" },
+        "oni-armor": { tier: 5, color: "#2b2024" },
+        "kaga-armor": { tier: 6, color: "#2f6b5a" }
     }
 };
 
@@ -284,7 +291,8 @@ function getPlayerWeaponColor() {
         2: "#8c8f94",
         3: "#dfe4ea",
         4: "#d4b350",
-        5: "#c0392b"
+        5: "#c0392b",
+        6: "#7fd6e0"
     };
 
     return weaponColor[tier] || "#5a3d2c";
@@ -297,7 +305,9 @@ function getPlayerArmorColor() {
         1: "#7a4c2a",
         2: "#9ba0a8",
         3: "#4d6ea8",
-        4: "#7a1d35"
+        4: "#7a1d35",
+        5: "#2b2024",
+        6: "#2f6b5a"
     };
 
     return armorColor[tier] || "#2d3a46";
@@ -818,7 +828,7 @@ const regionalNPCs = Object.entries(regionDefinitions).map(
 
 const regionalForwardGates = journeyLands.map((land, index) => {
     const region = regionDefinitions[land];
-    // Hakodate has no key-giving NPC; defeating the Daimyo opens its gate instead.
+    // Hakodate's key comes from the Road Storyteller once the Daimyo is defeated.
     const nextLand = region ? region.nextLand : journeyLands[index + 1];
     const nextLandName = nextLand === "tokyo"
         ? "Tokyo"
@@ -844,8 +854,7 @@ const regionalForwardGates = journeyLands.map((land, index) => {
                 ? `The crossing to ${nextLandName} is locked.`
                 : `The road to ${nextLandName} is locked.`
         ],
-        requiresItems: region ? [`${nextLand}-key`] : undefined,
-        requires: region ? undefined : ["daimyo-defeated"],
+        requiresItems: [`${nextLand}-key`],
         action: byBoat
             ? "board-busan-crossing"
             : nextLand === "tokyo"
@@ -974,10 +983,10 @@ const bossDefinitions = {
         id: "inari-daimyo",
         name: "Lady Daimyo",
         combatPromptMode: "none",
-        maxHealth: 24,
-        attackDamage: 4,
+        maxHealth: 21,
+        attackDamage: 5,
         idleFrames: 54,
-        tellFrames: 66,
+        tellFrames: 64,
         comboTellFrames: 42,
         comboGapFrames: 14,
         reactionFrames: 26,
@@ -989,13 +998,24 @@ const bossDefinitions = {
         hideAttackCallouts: true,
         phases: [
             {
-                healthAtMost: 0,
+                healthAtMost: 1,
                 pattern: [
                     { attack: "left" },
                     { attacks: ["right", "overhead", "left"] },
                     { attack: "overhead" },
                     { attacks: ["left", "left", "right"] },
                     { attack: "right" },
+                    { attacks: ["overhead", "right", "overhead"] }
+                ]
+            },
+            {
+                healthAtMost: 0.5,
+                pattern: [
+                    { attack: "left" },
+                    { attacks: ["right", "overhead", "left"] },
+                    { attack: "overhead", feint: true },
+                    { attacks: ["left", "left", "right"] },
+                    { attack: "right", feint: true },
                     { attacks: ["overhead", "right", "overhead"] }
                 ]
             }
@@ -1007,107 +1027,195 @@ const bossDefinitions = {
         rewards: ["shogun-sword"],
         intro: [
             "You have crossed the gates of Inari, ronin.",
-            "I strike once, then three times. Weather each flurry and I will falter."
+            "I strike once, then three times. Weather each flurry, and do not trust every wind-up."
         ],
         victory: ["The lady daimyo bows and hands you the Shogun Sword."],
         defeat: ["She smiles. Rise and try again."]
+    },
+    yakuzaBoss: {
+        id: "yakuza-boss",
+        name: "Yakuza Boss",
+        combatPromptMode: "none",
+        maxHealth: 28,
+        attackDamage: 7,
+        idleFrames: 50,
+        tellFrames: 60,
+        comboTellFrames: 40,
+        comboGapFrames: 13,
+        reactionFrames: 25,
+        playerHitFrames: 24,
+        recoveryFrames: 50,
+        armorColor: "#2e2a2c",
+        crestColor: "#c0392b",
+        hairColor: "#111111",
+        hideAttackCallouts: true,
+        feintCounterDamage: 5,
+        openingScale: [1, 0.9],
+        phases: [
+            {
+                healthAtMost: 1,
+                pattern: [
+                    { attacks: ["left", "right"] },
+                    { attack: "overhead", feint: true },
+                    { attacks: ["right", "overhead", "left"] },
+                    { attack: "left" },
+                    { attacks: ["overhead", "left", "right"] },
+                    { attack: "right", feint: true }
+                ]
+            },
+            {
+                healthAtMost: 0.5,
+                pattern: [
+                    { attacks: ["left", { attack: "right", shiftTo: "overhead" }] },
+                    { attack: "left", feint: true },
+                    { attacks: ["overhead", "right", "left", "overhead"] },
+                    { attacks: [{ attack: "overhead", shiftTo: "left" }, "right"] },
+                    { attack: "right", feint: true },
+                    { attacks: ["left", "left", "right", { attack: "left", shiftTo: "right" }] }
+                ]
+            }
+        ],
+        openingFrames: 70,
+        blockOpeningFrames: 46,
+        victoryFlag: "yakuza-boss-defeated",
+        rewardFlag: "yakuza-sword-given",
+        rewards: ["oni-blade", "oni-armor"],
+        intro: [
+            "You climbed the pagoda and came back with my prize. Impressive, kid.",
+            "But a deal with the Sankyo gang is sealed in steel. Show me what a ronin is worth."
+        ],
+        victory: ["The boss spits blood and laughs. 'Take the Oni Blade and Oni Armor. You earned them.'"],
+        defeat: ["The boss sneers. 'Get up. We are not done.'"]
     },
     kanazawaDaimyo: {
         id: "kanazawa-daimyo",
         name: "Lord of Kanazawa",
         combatPromptMode: "none",
-        maxHealth: 25,
-        attackDamage: 6,
-        idleFrames: 58,
-        tellFrames: 72,
-        comboTellFrames: 46,
-        comboGapFrames: 16,
-        reactionFrames: 28,
+        maxHealth: 36,
+        attackDamage: 8,
+        idleFrames: 50,
+        tellFrames: 58,
+        comboTellFrames: 38,
+        comboGapFrames: 12,
+        reactionFrames: 24,
         playerHitFrames: 24,
-        recoveryFrames: 58,
+        recoveryFrames: 46,
         armorColor: "#42364f",
         crestColor: "#d6b56c",
         hideAttackCallouts: true,
+        counterAttackOnEarlyAttack: true,
+        counterDamage: 9,
+        feintCounterDamage: 6,
+        openingScale: [1, 0.9, 0.8],
         phases: [
             {
-                healthAtMost: 0,
+                healthAtMost: 1,
                 pattern: [
-                    { attack: "overhead" },
-                    { attacks: ["left", "right"] },
-                    { attack: "right" },
+                    { attacks: ["overhead", "left"] },
+                    { attacks: ["left", "right", "overhead"] },
+                    { attack: "right", feint: true },
                     { attacks: ["overhead", "left", "right"] },
-                    { attack: "left" },
+                    { attacks: [{ attack: "left", shiftTo: "right" }] },
                     { attacks: ["right", "overhead"] }
+                ]
+            },
+            {
+                healthAtMost: 0.66,
+                pattern: [
+                    { attacks: [{ attack: "left", shiftTo: "right" }, "overhead"] },
+                    { attack: "overhead", feint: true },
+                    { attacks: ["left", "right", "overhead", "left"] },
+                    { attacks: ["right", { attack: "overhead", shiftTo: "left" }, "right"] },
+                    { attack: "left", feint: true },
+                    { attacks: ["overhead", "overhead", "left", "right"] }
+                ]
+            },
+            {
+                healthAtMost: 0.33,
+                pattern: [
+                    { attacks: [{ attack: "right", shiftTo: "overhead" }, { attack: "left", shiftTo: "right" }, "left"] },
+                    { attack: "right", feint: true },
+                    { attacks: ["left", "right", "overhead", "overhead", "left"] },
+                    { attacks: [{ attack: "overhead", shiftTo: "left" }, "right", { attack: "right", shiftTo: "overhead" }] },
+                    { attack: "overhead", feint: true },
+                    { attacks: ["left", "left", { attack: "right", shiftTo: "left" }, "overhead"] }
                 ]
             }
         ],
-        openingFrames: 72,
-        blockOpeningFrames: 48,
+        openingFrames: 68,
+        blockOpeningFrames: 44,
         victoryFlag: "kanazawa-daimyo-defeated",
+        rewardFlag: "kanazawa-gift-given",
+        rewards: ["kaga-blade", "kaga-armor"],
         intro: [
             "You came back wearing my brother's armor. Then perhaps you are worth my time.",
-            "Watch my shoulders, ronin. I will not announce my cuts."
+            "Watch my shoulders, ronin. Do not strike before I open, and do not trust a single wind-up."
         ],
-        victory: ["The daimyo lowers his blade. Your father's name is not yours to carry alone."],
+        victory: ["The daimyo lowers his blade. 'Take the Kaga Blade and Kaga Armor. Your father's name is not yours to carry alone.'"],
         defeat: ["The daimyo turns away. Return when you can stand your ground."]
     },
     formerComrade: {
         id: "sakuma-jubei",
         name: "Sakuma Jubei",
         combatPromptMode: "none",
-        maxHealth: 34,
-        attackDamage: 5,
-        idleFrames: 52,
-        tellFrames: 64,
-        comboTellFrames: 42,
-        comboGapFrames: 14,
-        reactionFrames: 27,
+        maxHealth: 46,
+        attackDamage: 10,
+        idleFrames: 46,
+        tellFrames: 56,
+        comboTellFrames: 36,
+        comboGapFrames: 12,
+        reactionFrames: 24,
         playerHitFrames: 24,
-        recoveryFrames: 48,
+        recoveryFrames: 44,
         armorColor: "#353d4b",
         crestColor: "#cbb36c",
         counterAttackOnEarlyAttack: true,
-        counterDamage: 6,
-        feintCounterDamage: 4,
+        counterDamage: 12,
+        feintCounterDamage: 8,
+        riposte: { fromPhase: 1, idleFrames: 10, tellFrames: 34 },
+        openingScale: [1, 0.85, 0.7],
         phases: [
+            {
+                healthAtMost: 1,
+                pattern: [
+                    { attacks: ["left", "right"] },
+                    { attack: "overhead" },
+                    { attacks: ["right", "overhead", "left"] },
+                    { attacks: ["left", { attack: "right", shiftTo: "left" }] },
+                    { attack: "overhead", feint: true },
+                    { attacks: ["overhead", "left", "right"] }
+                ]
+            },
             {
                 healthAtMost: 0.66,
                 pattern: [
-                    { attack: "left" },
-                    { attack: "overhead" },
-                    { attack: "right" },
-                    { attacks: ["left", "right"] },
-                    { attack: "overhead" },
-                    { attack: "left" }
+                    { attacks: [{ attack: "left", shiftTo: "right" }, "overhead"] },
+                    { attacks: ["left", "right", "overhead", "left"] },
+                    { attack: "left", feint: true },
+                    { attacks: ["overhead", { attack: "overhead", shiftTo: "right" }, "left"] },
+                    { attacks: ["right", "right", { attack: "left", shiftTo: "overhead" }] },
+                    { attack: "overhead", feint: true }
                 ]
             },
             {
                 healthAtMost: 0.33,
                 pattern: [
-                    { attacks: ["right", "overhead"] },
-                    { attack: "left", feint: true },
-                    { attacks: ["overhead", "left"] },
-                    { attack: "right" },
-                    { attacks: ["left", "right"] },
-                    { attack: "overhead", feint: true }
-                ]
-            },
-            {
-                healthAtMost: 0,
-                pattern: [
-                    { foldedCut: true, attacks: ["left", "right", "overhead"] },
+                    { foldedCut: true, attacks: ["left", { attack: "right", shiftTo: "overhead" }, "left", "right"] },
                     { attack: "right", feint: true },
-                    { attacks: ["overhead", "left"] },
-                    { foldedCut: true, attacks: ["right", "left", "overhead"] },
-                    { attack: "left" },
-                    { attacks: ["overhead", "right"] }
+                    { attacks: [{ attack: "overhead", shiftTo: "left" }, { attack: "left", shiftTo: "right" }, "overhead"] },
+                    { foldedCut: true, attacks: ["right", "left", "overhead", { attack: "left", shiftTo: "right" }, "overhead"] },
+                    { attacks: ["left", "left", { attack: "overhead", shiftTo: "right" }] },
+                    { attack: "overhead", feint: true }
                 ]
             }
         ],
         openingFrames: 70,
         blockOpeningFrames: 44,
         victoryFlag: "final-duel-won",
-        intro: ["Sakuma Jubei takes his stance. No flourish, no wasted motion."],
+        intro: [
+            "Sakuma Jubei takes his stance. No flourish, no wasted motion.",
+            "Watch his blade to the last moment. A cut can change direction, and he answers every wound with a counter."
+        ],
         victory: ["Jubei's sword falls from his hand. He kneels, waiting for Taro's answer."],
         defeat: ["Jubei lowers his blade. 'You have more to learn. I will wait.'"]
     }
@@ -1771,8 +1879,34 @@ const storytellerInteractions = [
             "Strange story, but kindness travels farther than a name.",
             "The fishermen by the shore each need a small favor. Speak with them again."
         ],
-        excludes: ["hakodate-quest-given"],
+        excludes: ["hakodate-quest-given", "daimyo-defeated"],
         setsFlag: "hakodate-quest-given",
+        scene: "hakodate"
+    },
+    {
+        id: "hakodate-storyteller-key",
+        ...hakodateStoryteller,
+        prompt: "Talk",
+        speaker: "Road Storyteller",
+        dialogue: [
+            "So the daimyo of Goryokaku has fallen. The whole town felt it.",
+            "The road north to Aomori is yours to take. Here, the gate key.",
+            "Walk well, traveler."
+        ],
+        requires: ["daimyo-defeated"],
+        excludesItems: ["aomori-key"],
+        setsFlag: "hakodate-quest-given",
+        items: ["aomori-key"],
+        scene: "hakodate"
+    },
+    {
+        id: "hakodate-storyteller-after-key",
+        ...hakodateStoryteller,
+        prompt: "Talk",
+        speaker: "Road Storyteller",
+        dialogue: ["The road to Aomori is open. Walk well."],
+        requires: ["daimyo-defeated"],
+        requiresItems: ["aomori-key"],
         scene: "hakodate"
     },
     {
@@ -1780,8 +1914,12 @@ const storytellerInteractions = [
         ...hakodateStoryteller,
         prompt: "Talk",
         speaker: "Road Storyteller",
-        dialogue: ["Help the fishermen, and the sea will help you."],
+        dialogue: [
+            "Help the fishermen, and the sea will help you.",
+            "Defeat the daimyo in Goryokaku, and come back to me for the gate key."
+        ],
         requires: ["hakodate-quest-given"],
+        excludes: ["daimyo-defeated"],
         scene: "hakodate"
     }
 ];
@@ -2054,8 +2192,8 @@ const nagasakiGardenInteractions = [
         prompt: "Talk",
         speaker: "Bonsai Keeper",
         dialogue: [
-            "This pine has grown wild, but it is not lost. See the crossing branch and the dead shoot? Leave the strong leader and open space around it.",
-            "Will you help me shape it with care?"
+            "This pine has grown wild, but it is not lost. Look closely at each branch before you cut.",
+            "Dead wood, drooping branches, strays beyond its outline, and the weaker of two crossing branches all have to go. Will you help me shape it?"
         ],
         action: "start-nagasaki-bonsai",
         excludes: ["nagasaki-bonsai-complete"],
@@ -2919,16 +3057,12 @@ const interactables = [
         y: 64,
         width: 16,
         height: 24,
-        prompt: "Talk",
+        prompt: "Challenge",
         speaker: "Yakuza Boss",
-        dialogue: [
-            "You actually came back with the relic. Not bad, kid.",
-            "A deal is a deal. Take this blade. It has cut down better men than you."
-        ],
+        dialogue: bossDefinitions.yakuzaBoss.intro,
+        action: "start-yakuza-boss",
         requires: ["pagoda-complete"],
         excludes: ["yakuza-sword-given"],
-        setsFlag: "yakuza-sword-given",
-        items: ["oni-blade"],
         scene: "yakuza-room"
     },
     {
@@ -2964,13 +3098,27 @@ const interactables = [
         prompt: "Talk",
         speaker: "Tea Master",
         dialogue: [
-            "Welcome, traveler. A guest must know the way of tea. Listen closely, for I will not guide you mid-ceremony.",
-            "First, purify your hands at the stone basin. Then admire the scroll in the alcove.",
-            "Kneel and bow to your host. Take your sweet before the tea.",
-            "Receive the bowl in both hands. Turn it twice, clockwise, so you do not drink from its face.",
-            "Drink, finishing with a slurp. Wipe the rim, then admire the bowl and return it.",
-            "Do all this in order once you kneel on the cushion. Speak to me again if you forget."
+            "Welcome, traveler. Few guests are invited to this room.",
+            "Tea is not about the drinking. It is about attention: every gesture has its place, and nothing is hurried.",
+            "A guest who rushes shames the host. A guest who is careless shames himself.",
+            "I will not guide you mid-ceremony. Observe, make mistakes, and begin again as often as you must.",
+            "Speak to me again when you are ready to begin."
         ],
+        excludes: ["tea-ceremony-complete", "tea-briefed"],
+        setsFlag: "tea-briefed",
+        scene: "kanazawa-castle"
+    },
+    {
+        id: "tea-master-ready",
+        x: 152,
+        y: 84,
+        width: 16,
+        height: 24,
+        prompt: "Begin",
+        speaker: "Tea Master",
+        dialogue: ["Then let us begin."],
+        action: "start-tea",
+        requires: ["tea-briefed"],
         excludes: ["tea-ceremony-complete"],
         scene: "kanazawa-castle"
     },
@@ -3014,6 +3162,24 @@ const interactables = [
         scene: "kanazawa-castle"
     },
     {
+        id: "kanazawa-daimyo-gift",
+        x: 220,
+        y: 82,
+        width: 16,
+        height: 24,
+        prompt: "Talk",
+        speaker: "Lord of Kanazawa",
+        dialogue: [
+            "You earned more than words, ronin. Take the Kaga Blade and Kaga Armor.",
+            "A man may inherit a name, but only his choices give it meaning."
+        ],
+        requires: ["kanazawa-daimyo-defeated"],
+        excludes: ["kanazawa-gift-given"],
+        setsFlag: "kanazawa-gift-given",
+        items: ["kaga-blade", "kaga-armor"],
+        scene: "kanazawa-castle"
+    },
+    {
         id: "kanazawa-daimyo-after",
         x: 220,
         y: 82,
@@ -3025,7 +3191,7 @@ const interactables = [
             "You have earned my respect, ronin.",
             "A man may inherit a name, but only his choices give it meaning."
         ],
-        requires: ["kanazawa-daimyo-defeated"],
+        requires: ["kanazawa-daimyo-defeated", "kanazawa-gift-given"],
         scene: "kanazawa-castle"
     },
     {

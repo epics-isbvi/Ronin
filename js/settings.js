@@ -1,3 +1,40 @@
+// Tracks whether the player is using touch or a keyboard so on-screen prompts
+// can name the right controls. The last input used wins, which also covers hybrids.
+window.RoninInput = (function () {
+    let touch = window.matchMedia("(pointer: coarse)").matches;
+
+    window.addEventListener("pointerdown", (event) => {
+        touch = event.pointerType === "touch" || event.pointerType === "pen";
+    }, true);
+    window.addEventListener("keydown", () => {
+        touch = false;
+    }, true);
+
+    const RULES = [
+        [/Left \/ Right, then Space\. On touch, move the stick and press A\./, "Move the stick, then press A."],
+        [/Hold Right to run, Left to step back\./, "Hold the stick right to run, left to step back."],
+        [/Arrows: move and climb ladders\./, "Stick: move and climb ladders."],
+        [/[;,]? ?arrows \+ Space also work/i, ""],
+        [/Left\/Right: switch tab\s+I or Escape: close/, "Tap a tab to switch    B: close"],
+        [/Left\/Right: tab\s+Up\/Down: scroll\s+I: close/, "Tap a tab    Tap the bar to scroll    B: close"],
+        [/J \/ Esc \/ B/, "B"],
+        [/B \/ Esc/, "B"],
+        [/Press R or Space/, "Press A"],
+        [/\bSPACE\b|\bSpace\b/g, "A"],
+        [/\bEscape\b|\bEsc\b/g, "B"]
+    ];
+
+    function adapt(text) {
+        if (!touch || typeof text !== "string") {
+            return text;
+        }
+
+        return RULES.reduce((result, [pattern, replacement]) => result.replace(pattern, replacement), text);
+    }
+
+    return { isTouch: () => touch, adapt };
+})();
+
 // Player settings: volume, objective hints, and keyboard remapping.
 // Remapping works by translating the pressed key into the game's built-in key
 // before the game sees it, so the rest of the code never needs to know.
@@ -141,7 +178,13 @@ const RoninSettings = (function () {
     function renderHelp() {
 
         const bound = (id) => keyName(settings.bindings[id]);
-        const lines = [
+        const lines = window.RoninInput && window.RoninInput.isTouch() ? [
+            "Move: the joystick on the left",
+            "Talk / examine / confirm: the A button",
+            "Back / close menus / flee a duel: the B button",
+            "Inventory, journal and settings: the Menu button",
+            "Duels: dodge left/right, block and strike when the opening appears"
+        ] : [
             `Move: ${bound("up")} ${bound("left")} ${bound("down")} ${bound("right")} or the arrow keys (joystick on touch)`,
             `Talk / examine / confirm: ${bound("interact")} (A button on touch)`,
             "Back / close menus / flee a duel: Escape (B button on touch)",

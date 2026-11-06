@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Ronin</title>
+    <script>
+        // Mis-cased paths such as /ronin/ or /RONIN/ go to the canonical /Ronin/ page.
+        (function () {
+            var match = location.pathname.match(/^\/ronin(\/.*)?$/i);
+            if (!match || /^\/Ronin(\/|$)/.test(location.pathname)) {
+                return;
+            }
+            var rest = match[1] || "/";
+            location.replace("/Ronin" + rest + location.search + location.hash);
+        })();
+    </script>
+</head>
+<body>
+    <p>Page not found. <a href="/Ronin/">Go to Ronin</a></p>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+    "name": "Ronin",
+    "short_name": "Ronin",
+    "start_url": "./index.html",
+    "scope": "./",
+    "display": "fullscreen",
+    "orientation": "landscape",
+    "background_color": "#222222",
+    "theme_color": "#222222"
+}

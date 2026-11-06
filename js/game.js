@@ -68,7 +68,7 @@ let gameStarted = false;
 // OBJECTIVES
 // ========================================
 
-// Each key opens the gate into the next land; the Hakodate gate opens by defeating the Daimyo.
+// Each key opens the gate into the next land.
 const OUTBOUND_KEYS = [
     "east-key", "aomori-key", "sakata-key", "kanazawa-key",
     "busan-key", "nagasaki-key", "kagoshima-key", "tokyo-key"
@@ -92,8 +92,7 @@ function getLandName(land) {
 
 function hasOutboundKey(index) {
 
-    return worldState.inventory.includes(OUTBOUND_KEYS[index]) ||
-        (index === 1 && worldState.flags["daimyo-defeated"] === true);
+    return worldState.inventory.includes(OUTBOUND_KEYS[index]);
 }
 
 function getCurrentObjective() {
@@ -154,7 +153,11 @@ function getCurrentObjective() {
     }
 
     if (land === "hakodate") {
-        return "Hakodate: enter Goryokaku and defeat the Daimyo to open the road. Help the villagers if you wish.";
+        if (flags["daimyo-defeated"]) {
+            return "Hakodate: speak with the Road Storyteller to receive the gate key.";
+        }
+
+        return "Hakodate: enter Goryokaku and defeat the Daimyo, then see the Road Storyteller for the gate key.";
     }
 
     const region = regionDefinitions[land];
@@ -540,13 +543,211 @@ const NAGASAKI_BELL_SEQUENCES = [
 ];
 
 const NAGASAKI_LANTERN_PARTS = ["Base", "Shaft", "Platform", "Light chamber", "Roof"];
-const NAGASAKI_LANTERN_PIECE_POINTS = [
-    { x: 54, y: 80 },
-    { x: 258, y: 76 },
-    { x: 68, y: 166 },
-    { x: 252, y: 166 },
-    { x: 160, y: 56 }
+
+// Pruning rules: dead wood, drooping branches, strays outside the outline, and the weaker of two crossing branches.
+const NAGASAKI_BONSAI_BRANCHES = [
+    { x1: 126, y1: 112, x2: 78, y2: 98, width: 3, prune: false,
+        look: "Green and upright, inside the outline.",
+        reason: "It balances the left side. Keep it." },
+    { x1: 126, y1: 126, x2: 172, y2: 108, width: 4, prune: false,
+        look: "Thick and healthy. A thin shoot crosses it.",
+        reason: "It's the stronger of the crossing pair. Keep it." },
+    { x1: 127, y1: 100, x2: 168, y2: 124, width: 2, prune: true,
+        look: "Thin and green. It crosses a thicker branch.",
+        reason: "Two crossing branches rub each other; the thinner one goes." },
+    { x1: 124, y1: 151, x2: 73, y2: 146, width: 3, prune: true, dead: true,
+        look: "Grey, brittle and bare of needles.",
+        reason: "Dead wood draws the eye and gives nothing back." },
+    { x1: 123, y1: 160, x2: 82, y2: 183, width: 3, prune: true,
+        look: "Green, but it points down toward the pot.",
+        reason: "A drooping branch breaks the pine's rising line." },
+    { x1: 126, y1: 92, x2: 212, y2: 84, width: 3, prune: true,
+        look: "Healthy, but it reaches far past the dotted outline.",
+        reason: "A stray branch throws the whole tree off balance." },
+    { x1: 122, y1: 170, x2: 170, y2: 158, width: 3, prune: false,
+        look: "Green, level, and inside the outline.",
+        reason: "It fills the lower right. Keep it." }
 ];
+const NAGASAKI_BONSAI_CUTS = NAGASAKI_BONSAI_BRANCHES.filter((branch) => branch.prune).length;
+
+function getNagasakiSegmentDistance(x, y, branch) {
+
+    const dx = branch.x2 - branch.x1;
+    const dy = branch.y2 - branch.y1;
+    const t = Math.max(0, Math.min(1,
+        ((x - branch.x1) * dx + (y - branch.y1) * dy) / (dx * dx + dy * dy)
+    ));
+
+    return Math.hypot(x - (branch.x1 + dx * t), y - (branch.y1 + dy * t));
+}
+
+// Lantern parts, bottom to top. Sizes are in lantern units; rects are offsets from the part's top-left.
+const NAGASAKI_LANTERN_SHAPES = [
+    { w: 12, h: 4, rects: [[0, 0, 12, 4]] },
+    { w: 6, h: 9, rects: [[0, 0, 6, 9]] },
+    { w: 18, h: 4, rects: [[0, 0, 18, 4]] },
+    { w: 12, h: 8, rects: [[0, 0, 12, 8]], window: [4, 2, 4, 4] },
+    { w: 22, h: 7, rects: [[3, 0, 16, 4], [0, 4, 22, 3]] }
+];
+const NAGASAKI_LANTERN_TRAY = [2, 4, 0, 3, 1];
+const NAGASAKI_LANTERN_STACK = { x: 96, y: 134, scale: 3 };
+const NAGASAKI_LANTERN_STACK_TOPS = [10, 2, -1, -9, -16];
+const NAGASAKI_LANTERN_MOSS = [
+    { x: 150, y: 95 }, { x: 176, y: 98 }, { x: 138, y: 106 },
+    { x: 156, y: 120 }, { x: 172, y: 126 }, { x: 134, y: 141 },
+    { x: 186, y: 141 }, { x: 160, y: 158 }, { x: 150, y: 174 },
+    { x: 176, y: 174 }
+];
+
+function scrubNagasakiLantern(run, point) {
+
+    NAGASAKI_LANTERN_MOSS.forEach((moss, index) => {
+        if (!run.mossCleared.includes(index) &&
+            Math.hypot(moss.x - point.x, moss.y - point.y) < 12) {
+            run.mossCleared.push(index);
+        }
+    });
+
+    if (run.mossCleared.length >= NAGASAKI_LANTERN_MOSS.length && run.state === "cleaning") {
+        run.state = "assembling";
+        run.cursor = 0;
+        run.message = "The stone is clean. Now rebuild it from the base up.";
+    }
+}
+
+function placeNagasakiLanternPiece(run, part) {
+
+    if (run.assembly.includes(part)) {
+        return;
+    }
+
+    const expected = run.assembly.length;
+
+    if (part === expected) {
+        run.assembly.push(part);
+        run.message = `${NAGASAKI_LANTERN_PARTS[part]} set in place.`;
+
+        if (run.assembly.length >= NAGASAKI_LANTERN_PARTS.length) {
+            finishNagasakiActivity("lantern");
+        }
+
+        return;
+    }
+
+    const want = NAGASAKI_LANTERN_SHAPES[expected];
+    const got = NAGASAKI_LANTERN_SHAPES[part];
+
+    run.message = got.w !== want.w
+        ? `That piece is ${got.w > want.w ? "wider" : "narrower"} than the gap.`
+        : `That piece is ${got.h > want.h ? "taller" : "shorter"} than the gap.`;
+}
+
+// Dotted ripple lines the player rakes over; each sample is one spot to cover.
+const NAGASAKI_GRAVEL_GUIDE = [[40, 14], [66, 24], [92, 34]].flatMap(([rx, ry]) =>
+    Array.from({ length: 20 }, (_, index) => {
+        const angle = 0.15 + (index / 19) * Math.PI * 1.5;
+
+        return { x: 158 + Math.cos(angle) * rx, y: 157 + Math.sin(angle) * ry };
+    })
+);
+
+function coverNagasakiGravel(run, from, to) {
+
+    const steps = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / 4));
+
+    for (let step = 0; step <= steps; step++) {
+        const x = from.x + (to.x - from.x) * (step / steps);
+        const y = from.y + (to.y - from.y) * (step / steps);
+
+        NAGASAKI_GRAVEL_GUIDE.forEach((sample, index) => {
+            if (!run.gravelCovered.includes(index) &&
+                Math.hypot(sample.x - x, sample.y - y) < 9) {
+                run.gravelCovered.push(index);
+            }
+        });
+    }
+
+    if (run.gravelCovered.length >= NAGASAKI_GRAVEL_GUIDE.length * 0.8 &&
+        run.state === "raking") {
+        finishNagasakiActivity("gravel");
+    }
+}
+
+function countNagasakiWaterSet(run) {
+
+    return NAGASAKI_CHANNELS.filter((channel, index) =>
+        channel.route && run.waterRotations[index] === 0
+    ).length;
+}
+
+function getNagasakiHint(run) {
+
+    if (run.type === "bonsai") {
+        return {
+            goal: `Prune what doesn't belong (${run.trimmed.length}/${NAGASAKI_BONSAI_CUTS}).`,
+            how: "Tap a branch to look closely, tap it again to cut."
+        };
+    }
+
+    if (run.type === "gravel") {
+        const percent = Math.min(100, Math.floor(
+            run.gravelCovered.length / (NAGASAKI_GRAVEL_GUIDE.length * 0.8) * 100
+        ));
+
+        return {
+            goal: `Rake along the dotted ripples (${percent}%).`,
+            how: "Drag across the sand, or hold the arrows / stick to glide."
+        };
+    }
+
+    if (run.type === "water") {
+        return {
+            goal: `Join spring to pond: ${countNagasakiWaterSet(run)}/5 pieces set.`,
+            how: "Tap a piece to turn it. Blue pieces fit."
+        };
+    }
+
+    if (run.type === "lantern") {
+        if (run.state === "cleaning") {
+            return {
+                goal: `Step 1 of 2: brush off the moss (${run.mossCleared.length}/${NAGASAKI_LANTERN_MOSS.length}).`,
+                how: "Drag over the green moss, or hold the arrows to glide the brush."
+            };
+        }
+
+        return {
+            goal: `Step 2 of 2: rebuild it, base first (${run.assembly.length}/5).`,
+            how: "Tap the piece that fits the glowing gap."
+        };
+    }
+
+    if (run.state === "hanging") {
+        return {
+            goal: `Step 1 of 2: hang all 5 bells (${run.bellsHung.length}/5).`,
+            how: "Tap each bell, or arrows + Space."
+        };
+    }
+
+    if (run.state === "listening") {
+        return {
+            goal: `Step 2 of 2: watch the lights (round ${run.bellRound + 1}/3).`,
+            how: "Remember the order they glow."
+        };
+    }
+
+    return {
+        goal: "Your turn: ring the bells in the same order.",
+        how: "Tap bells in order, or arrows + Space."
+    };
+}
+
+const NAGASAKI_READY_TEXT = {
+    bonsai: ["Study the pine and prune what doesn't belong.", "Tap a branch to look closely, tap again to cut."],
+    gravel: ["Rake the sand along the dotted ripple lines.", "Drag across the sand, or hold the arrows to glide."],
+    water: ["Turn the channels to join the spring to the pond.", "Tap a piece to turn it. Pieces that fit turn blue."],
+    lantern: ["Restore the lantern in two steps: brush off the moss,", "then rebuild it from the base up, matching each piece to its gap."],
+    bells: ["Hang five bells, then watch them glow in order.", "Ring the bells in the same order to finish."]
+};
 
 function startNagasakiActivity(type) {
 
@@ -554,6 +755,9 @@ function startNagasakiActivity(type) {
         type,
         state: "ready",
         message: "",
+        mossCleared: [],
+        inspected: -1,
+        gravelCovered: [],
         cursor: 0,
         trimmed: [],
         rakePoints: [],
@@ -572,6 +776,9 @@ function startNagasakiActivity(type) {
         bellLit: -1
     };
     nagasakiInput = null;
+    if (type === "lantern") {
+        nagasakiActivity.rakeCursor = { x: 160, y: 132 };
+    }
     gameMode = "nagasaki-activity";
 }
 
@@ -645,50 +852,49 @@ function updateNagasakiActivity() {
     }
 
     if (run.type === "bonsai") {
+        const count = NAGASAKI_BONSAI_BRANCHES.length;
+
         if (input === "left") {
-            run.cursor = (run.cursor + 4) % 5;
+            run.cursor = (run.cursor + count - 1) % count;
         } else if (input === "right") {
-            run.cursor = (run.cursor + 1) % 5;
+            run.cursor = (run.cursor + 1) % count;
         } else if (input === "select") {
-            if ([1, 3].includes(run.cursor)) {
-                if (!run.trimmed.includes(run.cursor)) {
-                    run.trimmed.push(run.cursor);
-                }
+            const branch = NAGASAKI_BONSAI_BRANCHES[run.cursor];
 
-                run.message = run.trimmed.length >= 2
-                    ? "The pine's shape is balanced."
-                    : "A careful cut. Keep the strong leader. ";
+            if (run.trimmed.includes(run.cursor)) {
+                run.message = "That branch is already pruned.";
+            } else if (run.inspected !== run.cursor) {
+                run.inspected = run.cursor;
+                run.message = `${run.cursor + 1}: ${branch.look}`;
+            } else if (branch.prune) {
+                run.trimmed.push(run.cursor);
+                run.inspected = -1;
+                run.message = `A clean cut. ${branch.reason}`;
 
-                if (run.trimmed.length >= 2) {
+                if (run.trimmed.length >= NAGASAKI_BONSAI_CUTS) {
                     finishNagasakiActivity("bonsai");
                 }
             } else {
-                run.message = run.cursor === 0
-                    ? "Keep the central leader; it gives the tree its height."
-                    : run.cursor === 2
-                        ? "That branch balances the open side. Leave it."
-                        : "That young branch will fill the lower silhouette. Leave it. ";
+                run.inspected = -1;
+                run.message = `You hold back the shears. ${branch.reason}`;
             }
         }
     } else if (run.type === "gravel") {
-        if (input === "left" || input === "right" || input === "up" || input === "down") {
-            const delta = {
-                left: [-12, 0], right: [12, 0], up: [0, -12], down: [0, 12]
-            }[input];
+        // Held arrows glide the rake smoothly, so keyboard and stick users can follow the dots.
+        const dx = ((keys["arrowright"] || keys["d"]) ? 1 : 0) - ((keys["arrowleft"] || keys["a"]) ? 1 : 0);
+        const dy = ((keys["arrowdown"] || keys["s"]) ? 1 : 0) - ((keys["arrowup"] || keys["w"]) ? 1 : 0);
+
+        if (dx || dy) {
+            const speed = 1.4 / Math.hypot(dx, dy);
             const next = {
-                x: Math.max(40, Math.min(280, run.rakeCursor.x + delta[0])),
-                y: Math.max(126, Math.min(204, run.rakeCursor.y + delta[1]))
+                x: Math.max(32, Math.min(288, run.rakeCursor.x + dx * speed)),
+                y: Math.max(112, Math.min(202, run.rakeCursor.y + dy * speed))
             };
 
             run.rakeLength += Math.hypot(next.x - run.rakeCursor.x, next.y - run.rakeCursor.y);
+            coverNagasakiGravel(run, run.rakeCursor, next);
             run.rakeCursor = next;
             run.rakePoints.push(next);
-        } else if (input === "select") {
-            run.rakePoints.push({ ...run.rakeCursor });
-        }
-
-        if (run.rakeLength >= 240) {
-            finishNagasakiActivity("gravel");
         }
     } else if (run.type === "water") {
         if (input === "left" || input === "up") {
@@ -705,7 +911,7 @@ function updateNagasakiActivity() {
 
             run.message = routeAligned
                 ? "Water reaches the pond. The fish return."
-                : "The channel turns. Follow how each piece meets the next.";
+                : "The channel turns. Blue pieces are in the right place.";
 
             if (routeAligned) {
                 finishNagasakiActivity("water");
@@ -713,48 +919,25 @@ function updateNagasakiActivity() {
         }
     } else if (run.type === "lantern") {
         if (run.state === "cleaning") {
-            if (input === "select") {
-                run.cleanCount++;
-                run.message = run.cleanCount >= 3
-                    ? "The stone is clean. Five scattered pieces glint nearby."
-                    : "You brush away moss and leaves.";
+            const dx = ((keys["arrowright"] || keys["d"]) ? 1 : 0) - ((keys["arrowleft"] || keys["a"]) ? 1 : 0);
+            const dy = ((keys["arrowdown"] || keys["s"]) ? 1 : 0) - ((keys["arrowup"] || keys["w"]) ? 1 : 0);
 
-                if (run.cleanCount >= 3) {
-                    run.state = "collecting";
-                    run.cursor = 0;
-                }
-            }
-        } else if (run.state === "collecting") {
-            if (input === "left") {
-                run.cursor = (run.cursor + 4) % 5;
-            } else if (input === "right") {
-                run.cursor = (run.cursor + 1) % 5;
-            } else if (input === "select" && !run.foundPieces.includes(run.cursor)) {
-                run.foundPieces.push(run.cursor);
+            if (dx || dy) {
+                const speed = 1.4 / Math.hypot(dx, dy);
 
-                if (run.foundPieces.length >= 5) {
-                    run.state = "assembling";
-                    run.cursor = 0;
-                }
+                run.rakeCursor = {
+                    x: Math.max(100, Math.min(220, run.rakeCursor.x + dx * speed)),
+                    y: Math.max(80, Math.min(184, run.rakeCursor.y + dy * speed))
+                };
+                scrubNagasakiLantern(run, run.rakeCursor);
             }
         } else if (run.state === "assembling") {
-            if (input === "left") {
+            if (input === "left" || input === "up") {
                 run.cursor = (run.cursor + 4) % 5;
-            } else if (input === "right") {
+            } else if (input === "right" || input === "down") {
                 run.cursor = (run.cursor + 1) % 5;
             } else if (input === "select") {
-                const expectedPart = run.assembly.length;
-
-                if (run.cursor === expectedPart) {
-                    run.assembly.push(run.cursor);
-                    run.message = `${NAGASAKI_LANTERN_PARTS[run.cursor]} in place.`;
-
-                    if (run.assembly.length >= NAGASAKI_LANTERN_PARTS.length) {
-                        finishNagasakiActivity("lantern");
-                    }
-                } else {
-                    run.message = `Begin with the ${NAGASAKI_LANTERN_PARTS[expectedPart].toLowerCase()}.`;
-                }
+                placeNagasakiLanternPiece(run, NAGASAKI_LANTERN_TRAY[run.cursor]);
             }
         }
     } else if (run.type === "bells") {
@@ -867,17 +1050,24 @@ function nagasakiActivityPointerDown(x, y) {
     }
 
     if (run.type === "bonsai" && run.state === "trimming") {
-        const branchHitboxes = [
-            { x: 138, y: 48, w: 42, h: 42 },
-            { x: 72, y: 84, w: 62, h: 28 },
-            { x: 176, y: 78, w: 68, h: 30 },
-            { x: 70, y: 122, w: 62, h: 30 },
-            { x: 174, y: 130, w: 70, h: 30 }
-        ];
-        const branch = branchHitboxes.findIndex((hitbox) =>
-            x >= hitbox.x && x <= hitbox.x + hitbox.w &&
-            y >= hitbox.y && y <= hitbox.y + hitbox.h
-        );
+        let branch = -1;
+
+        if (y >= 190) {
+            const slot = Math.floor((x - 28) / 38);
+
+            branch = slot >= 0 && slot < NAGASAKI_BONSAI_BRANCHES.length ? slot : -1;
+        } else {
+            let nearest = 12;
+
+            NAGASAKI_BONSAI_BRANCHES.forEach((candidate, index) => {
+                const distance = getNagasakiSegmentDistance(x, y, candidate);
+
+                if (distance < nearest) {
+                    nearest = distance;
+                    branch = index;
+                }
+            });
+        }
 
         if (branch >= 0) {
             run.cursor = branch;
@@ -888,6 +1078,7 @@ function nagasakiActivityPointerDown(x, y) {
             run.rakeDragging = true;
             run.rakeCursor = { x, y };
             run.rakePoints.push({ x, y });
+            coverNagasakiGravel(run, { x, y }, { x, y });
         }
     } else if (run.type === "water" && run.state === "routing") {
         const column = Math.floor((x - 64) / 64);
@@ -898,22 +1089,17 @@ function nagasakiActivityPointerDown(x, y) {
             nagasakiInput = "select";
         }
     } else if (run.type === "lantern") {
-        if (run.state === "cleaning" && x >= 106 && x <= 214 && y >= 80 && y <= 183) {
-            nagasakiInput = "select";
-        } else if (run.state === "collecting") {
-            const piece = NAGASAKI_LANTERN_PIECE_POINTS.findIndex((point, index) =>
-                !run.foundPieces.includes(index) && Math.hypot(x - point.x, y - point.y) < 20
-            );
+        if (run.state === "cleaning" && x >= 100 && x <= 220 && y >= 80 && y <= 184) {
+            run.rakeDragging = true;
+            run.rakeCursor = { x, y };
+            scrubNagasakiLantern(run, { x, y });
+        } else if (run.state === "assembling") {
+            const column = Math.floor((x - 160) / 44);
+            const row = Math.floor((y - 72) / 52);
+            const cell = row * 3 + column;
 
-            if (piece >= 0) {
-                run.cursor = piece;
-                nagasakiInput = "select";
-            }
-        } else if (run.state === "assembling" && y >= 170) {
-            const part = Math.floor(x / 64);
-
-            if (part >= 0 && part < 5) {
-                run.cursor = part;
+            if (column >= 0 && column < 3 && row >= 0 && row < 2 && cell < 5) {
+                run.cursor = cell;
                 nagasakiInput = "select";
             }
         }
@@ -938,7 +1124,19 @@ function nagasakiActivityPointerMove(x, y) {
 
     const run = nagasakiActivity;
 
-    if (!run || run.type !== "gravel" || run.state !== "raking" || !run.rakeDragging) {
+    const gravel = run && run.type === "gravel" && run.state === "raking";
+    const lantern = run && run.type === "lantern" && run.state === "cleaning";
+
+    if (!run || !(gravel || lantern) || !run.rakeDragging) {
+        return;
+    }
+
+    if (lantern) {
+        run.rakeCursor = {
+            x: Math.max(100, Math.min(220, x)),
+            y: Math.max(80, Math.min(184, y))
+        };
+        scrubNagasakiLantern(run, run.rakeCursor);
         return;
     }
 
@@ -954,12 +1152,9 @@ function nagasakiActivityPointerMove(x, y) {
         if (distance > 2) {
             run.rakeLength += distance;
             run.rakePoints.push(point);
+            coverNagasakiGravel(run, previous, point);
             run.rakeCursor = point;
         }
-    }
-
-    if (run.rakeLength >= 240) {
-        finishNagasakiActivity("gravel");
     }
 }
 
@@ -972,34 +1167,62 @@ function nagasakiActivityPointerUp() {
 
 const SAKURA_RUN_DURATION = 4200;
 const SAKURA_SECTION_LENGTH = SAKURA_RUN_DURATION / 3;
-const SAKURA_RUN_EVENTS = [
-    { at: 240, lane: 0, type: "timber" },
-    { at: 500, lane: 2, type: "overhang" },
-    { at: 730, lane: 1, type: "boulder" },
-    { at: 730, lane: 2, type: "timber" },
-    { at: 960, lane: 0, type: "gap" },
-    { at: 1190, lane: 1, type: "vent", phase: 20 },
-    { at: 1430, lane: 2, type: "falling" },
-    { at: 1670, lane: 0, type: "vent", phase: 20 },
-    { at: 1900, lane: 1, type: "timber" },
-    { at: 2130, lane: 0, type: "boulder" },
-    { at: 2130, lane: 1, type: "overhang" },
-    { at: 2360, lane: 2, type: "gap" },
-    { at: 2590, lane: 1, type: "falling" },
-    { at: 2820, lane: 1, type: "boulder" },
-    { at: 3030, lane: 0, type: "overhang" },
-    { at: 3240, lane: 0, type: "timber" },
-    { at: 3240, lane: 2, type: "falling" },
-    { at: 3450, lane: 0, type: "gap" },
-    { at: 3660, lane: 1, type: "vent", phase: 40 },
-    { at: 3870, lane: 2, type: "timber" },
-    { at: 4050, lane: 1, type: "boulder" },
-    { at: 620, lane: 1, type: "stone" },
-    { at: 1820, lane: 2, type: "stone" },
-    { at: 2600, lane: 0, type: "stone" },
-    { at: 3550, lane: 1, type: "stone" },
-    { at: 3990, lane: 0, type: "stone" }
-].sort((first, second) => first.at - second.at);
+const SAKURA_APPROACH_FRAMES = 100;
+const SAKURA_COINS_PER_LIFE = 10;
+const SAKURA_MAX_HEARTS = 5;
+
+// Fixed seed so every run is the same course, with hazards getting denser by section.
+function buildSakurajimaEvents() {
+
+    let seed = 20260;
+    const rand = () => {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        return seed / 4294967296;
+    };
+    const pools = [
+        ["timber", "overhang", "boulder", "gap"],
+        ["timber", "overhang", "boulder", "gap", "vent", "falling"],
+        ["timber", "overhang", "boulder", "gap", "vent", "falling", "falling"]
+    ];
+    const doubleChance = [0, 0.25, 0.4];
+    const events = [];
+    const addHazard = (at, lane, pool) => {
+        const type = pool[Math.floor(rand() * pool.length)];
+        const event = { at, lane, type };
+
+        if (type === "vent") {
+            event.phase = Math.floor(rand() * 84);
+        }
+
+        events.push(event);
+    };
+
+    for (let at = 240; at < 4050;) {
+        const section = Math.min(2, Math.floor(at / SAKURA_SECTION_LENGTH));
+        const pool = pools[section];
+        const lane = Math.floor(rand() * 3);
+
+        addHazard(at, lane, pool);
+
+        if (rand() < doubleChance[section]) {
+            addHazard(at, (lane + 1 + Math.floor(rand() * 2)) % 3, pool);
+        }
+
+        if (rand() < 0.45) {
+            const coinLane = Math.floor(rand() * 3);
+
+            for (let coin = 0; coin < 3; coin++) {
+                events.push({ at: at + 34 + coin * 12, lane: coinLane, type: "coin" });
+            }
+        }
+
+        at += 84 - section * 8 + Math.floor(rand() * 12);
+    }
+
+    return events.sort((first, second) => first.at - second.at);
+}
+
+const SAKURA_RUN_EVENTS = buildSakurajimaEvents();
 
 const SAKURA_SECTION_NAMES = ["Lower Slopes", "The Ash Field", "Final Descent"];
 const SAKURA_SECTION_SPEEDS = [4.8, 5.7, 6.5];
@@ -1021,7 +1244,8 @@ function startSakurajimaRun() {
         hitFlash: 0,
         cartWobble: 0,
         ash: 0.12,
-        stones: 0,
+        coins: 0,
+        lifeFlash: 0,
         resolved: new Set(),
         section: 0,
         sectionNotice: 0,
@@ -1078,7 +1302,7 @@ function hitSakurajimaObstacle(run, event) {
 
     run.hearts--;
     run.hits++;
-    run.invulnerable = 100;
+    run.invulnerable = 45;
     run.hitFlash = 16;
     run.cartWobble = 28;
     run.message = event.type === "vent"
@@ -1115,7 +1339,7 @@ function sakurajimaEventIsAvoidable(run, event) {
         return !sakurajimaVentActive(run, event);
     }
 
-    return event.type === "stone";
+    return false;
 }
 
 function sakurajimaRunOnKey(key) {
@@ -1171,6 +1395,7 @@ function updateSakurajimaRun() {
 
     if (run.invulnerable > 0) run.invulnerable--;
     if (run.hitFlash > 0) run.hitFlash--;
+    if (run.lifeFlash > 0) run.lifeFlash--;
     if (run.cartWobble > 0) run.cartWobble--;
     if (run.jumpFrames > 0) run.jumpFrames--;
     if (run.jumpCooldown > 0) run.jumpCooldown--;
@@ -1195,7 +1420,7 @@ function updateSakurajimaRun() {
 
     const progress = run.elapsed / SAKURA_RUN_DURATION;
     run.section = Math.min(2, Math.floor(run.elapsed / SAKURA_SECTION_LENGTH));
-    run.ash = 0.12 + 0.48 * progress + run.hits * 0.2;
+    run.ash = 0.12 + 0.4 * progress + run.hits * 0.1;
 
     if (run.elapsed % SAKURA_SECTION_LENGTH === 1 && run.elapsed > 1) {
         run.sectionNotice = 105;
@@ -1216,9 +1441,14 @@ function updateSakurajimaRun() {
 
         run.resolved.add(index);
 
-        if (event.type === "stone") {
+        if (event.type === "coin") {
             if (run.lane === event.lane) {
-                run.stones++;
+                run.coins++;
+
+                if (run.coins % SAKURA_COINS_PER_LIFE === 0 && run.hearts < SAKURA_MAX_HEARTS) {
+                    run.hearts++;
+                    run.lifeFlash = 70;
+                }
             }
 
             continue;
@@ -1381,6 +1611,24 @@ function handleKeyPress(key) {
     }
 
     const modeHandler = gameModeHandlers[gameMode];
+
+    if (inventoryOpen && gameMode === "explore") {
+        const shift = key === "arrowleft" || key === "a" ? -1
+            : key === "arrowright" || key === "d" ? 1 : 0;
+        const scroll = key === "arrowup" || key === "w" ? -1
+            : key === "arrowdown" || key === "s" ? 1 : 0;
+
+        if (scroll) {
+            inventoryScroll = Math.max(0, inventoryScroll + scroll);
+            return;
+        }
+
+        if (shift) {
+            inventoryTab = (inventoryTab + INVENTORY_TABS.length + shift) % INVENTORY_TABS.length;
+            inventoryScroll = 0;
+            return;
+        }
+    }
 
     if (modeHandler) {
         modeHandler.onKey(key);
@@ -1988,18 +2236,66 @@ function startBossFight(bossId) {
     beginBossPattern();
 }
 
+// A pattern attack is either "left"/"right"/"overhead" or { attack, shiftTo }:
+// a shifting cut telegraphs one direction, then switches late in the tell.
+function normalizeBossAttack(item) {
+
+    return typeof item === "string"
+        ? { attack: item, shiftTo: null }
+        : { attack: item.attack, shiftTo: item.shiftTo || null };
+}
+
+function getBossOpeningFrames(blocked) {
+
+    const definition = bossCombat.definition;
+    const scale = (definition.openingScale || [])[bossCombat.phase] || 1;
+
+    return Math.round(
+        (blocked ? definition.blockOpeningFrames : definition.openingFrames) * scale
+    );
+}
+
+const BOSS_RIPOSTE_ORDER = ["right", "overhead", "left", "left", "overhead", "right"];
+
+function beginBossRiposte() {
+
+    const riposte = bossCombat.definition.riposte;
+
+    bossCombat.riposteCount = (bossCombat.riposteCount || 0) + 1;
+    bossCombat.attack = {
+        attack: BOSS_RIPOSTE_ORDER[bossCombat.riposteCount % BOSS_RIPOSTE_ORDER.length],
+        shiftTo: null,
+        feint: false
+    };
+    bossCombat.riposte = true;
+    bossCombat.comboQueue = [];
+    bossCombat.comboStep = 0;
+    bossCombat.comboClean = true;
+    bossCombat.state = "idle";
+    bossCombat.timer = riposte.idleFrames;
+    bossCombat.tellOverride = riposte.tellFrames;
+    bossCombat.response = null;
+    bossCombat.playerAction = null;
+    bossCombat.openingQuality = null;
+    bossCombat.openingUsed = false;
+    bossCombat.actionTimer = 0;
+}
+
 function beginBossPattern() {
 
     const phase = bossCombat.definition.phases[bossCombat.phase];
     const pattern = phase.pattern;
     const entry = pattern[bossCombat.patternIndex % pattern.length];
     const attacks = entry.attacks || [entry.attack];
+    const first = normalizeBossAttack(attacks[0]);
 
     bossCombat.attack = {
-        attack: attacks[0],
+        attack: first.attack,
+        shiftTo: first.shiftTo,
         feint: entry.feint === true,
         foldedCut: entry.foldedCut === true
     };
+    bossCombat.riposte = false;
     bossCombat.comboQueue = attacks.slice(1);
     bossCombat.comboStep = 0;
     bossCombat.comboClean = true;
@@ -2020,7 +2316,9 @@ function advanceBossPattern() {
 
 function beginNextComboAttack() {
 
-    bossCombat.attack = { attack: bossCombat.comboQueue.shift() };
+    const next = normalizeBossAttack(bossCombat.comboQueue.shift());
+
+    bossCombat.attack = { attack: next.attack, shiftTo: next.shiftTo };
     bossCombat.comboStep++;
     bossCombat.state = "idle";
     bossCombat.timer = bossCombat.definition.comboGapFrames || 14;
@@ -2115,6 +2413,17 @@ function getBossAnimationProgress(combat) {
 
 function resolveBossDefense() {
 
+    resolveBossDefenseCore();
+
+    // A defended riposte is only a parry; it never opens the boss up again.
+    if (bossCombat.riposte && bossCombat.state === "opening") {
+        setBossMessage("Parried!");
+        beginBossRecovery();
+    }
+}
+
+function resolveBossDefenseCore() {
+
     const attack = bossCombat.attack.attack;
     const response = bossCombat.response;
 
@@ -2132,7 +2441,7 @@ function resolveBossDefense() {
             }
         } else {
             bossCombat.state = "opening";
-            bossCombat.timer = bossCombat.definition.openingFrames;
+            bossCombat.timer = getBossOpeningFrames(false);
             bossCombat.openingQuality = "dodge";
             setBossMessage("OPEN!");
         }
@@ -2159,7 +2468,7 @@ function resolveBossDefense() {
         }
 
         bossCombat.state = "opening";
-        bossCombat.timer = bossCombat.definition.openingFrames;
+        bossCombat.timer = getBossOpeningFrames(false);
         bossCombat.openingQuality = "dodge";
         setBossMessage("OPEN!");
         return;
@@ -2167,7 +2476,7 @@ function resolveBossDefense() {
 
     if (attack === "overhead" && response === "block") {
         bossCombat.state = "opening";
-        bossCombat.timer = bossCombat.definition.blockOpeningFrames;
+        bossCombat.timer = getBossOpeningFrames(true);
         bossCombat.openingQuality = "block";
         setBossMessage("OPEN!");
         return;
@@ -2197,7 +2506,7 @@ function attackBoss() {
             bossCombat.comboClean = false;
             damagePlayer(
                 bossCombat.definition.counterDamage || bossCombat.definition.attackDamage,
-                "Jubei turns the premature strike aside!"
+                `${bossCombat.definition.name} turns the premature strike aside!`
             );
 
             if (gameMode !== "boss-result") {
@@ -2234,6 +2543,15 @@ function resolvePlayerAttack() {
     bossCombat.bossHitFlash = 18;
     setBossMessage("A clean hit!");
 
+    const riposte = bossCombat.definition.riposte;
+
+    if (
+        riposte && bossCombat.bossHealth > 0 &&
+        bossCombat.phase >= riposte.fromPhase
+    ) {
+        beginBossRiposte();
+        setBossMessage("Counter!");
+    }
     if (bossCombat.bossHealth <= 0) {
         worldState.flags[bossCombat.definition.victoryFlag] = true;
 
@@ -2353,12 +2671,22 @@ function updateBossCombat() {
 
     bossCombat.timer--;
 
+    if (
+        bossCombat.state === "tell" && bossCombat.attack.shiftTo &&
+        bossCombat.timer <= bossCombat.tellDuration * 0.4
+    ) {
+        bossCombat.attack.attack = bossCombat.attack.shiftTo;
+        bossCombat.attack.shiftTo = null;
+    }
+
     if (bossCombat.timer > 0) {
         return;
     }
 
     if (bossCombat.state === "idle") {
-        const tellFrames = bossCombat.comboStep > 0 &&
+        const tellFrames = bossCombat.riposte && bossCombat.tellOverride
+            ? bossCombat.tellOverride
+            : bossCombat.comboStep > 0 &&
             bossCombat.definition.comboTellFrames
             ? bossCombat.definition.comboTellFrames
             : bossCombat.definition.tellFrames;
@@ -2856,9 +3184,9 @@ const PAGODA_PLATFORMS = [
 const PAGODA_FLOORS = [
     { ladders: [[260], [60], [260], [60]], spawn: 150, speed: 1.1, ladderChance: 0, double: false },
     { ladders: [[260], [60, 200], [260], [60]], spawn: 135, speed: 1.2, ladderChance: 0.15, double: false },
-    { ladders: [[80, 260], [60, 220], [80, 260], [60, 220]], spawn: 120, speed: 1.3, ladderChance: 0.14, double: false },
-    { ladders: [[270, 120], [50], [180], [90]], spawn: 105, speed: 1.4, ladderChance: 0.25, double: false },
-    { ladders: [[140, 250], [80, 260], [60, 220], [140, 250]], spawn: 135, speed: 1.25, ladderChance: 0.16, double: true, doubleGap: 42 }
+    { ladders: [[40, 210], [130, 290], [50, 200], [120, 280]], spawn: 120, speed: 1.3, ladderChance: 0.14, double: false },
+    { ladders: [[270, 120], [50, 200], [180, 40], [90, 260]], spawn: 90, speed: 1.55, ladderChance: 0.3, double: false },
+    { ladders: [[140, 250], [80, 260], [60, 220], [140, 250]], spawn: 110, speed: 1.5, ladderChance: 0.2, double: true, doubleGap: 38 }
 ];
 
 const PAGODA_WALK = 1.4;
@@ -3312,6 +3640,11 @@ function runInteractionAction(action) {
         return;
     }
 
+    if (action === "start-yakuza-boss") {
+        startBossFight("yakuzaBoss");
+        return;
+    }
+
     if (action === "start-kanazawa-daimyo") {
         startBossFight("kanazawaDaimyo");
         return;
@@ -3719,8 +4052,16 @@ function drawDialogue() {
         activeInteraction.speaker;
     const text = activeInteraction.dialogue[interactionDialogueIndex];
     const shipDialogue = currentScene === "ship";
-    const boxY = shipDialogue ? 145 : 155;
-    const boxHeight = shipDialogue ? 82 : 70;
+    ctx.font = shipDialogue ? "10px Arial" : "11px Arial";
+    const lines = wrapTextLines(text, 270);
+    const textOffset = shipDialogue ? 32 : 35;
+    const lineHeight = shipDialogue ? 11 : 13;
+    const boxBottom = shipDialogue ? 227 : 225;
+    const boxHeight = Math.max(
+        shipDialogue ? 82 : 70,
+        textOffset + (lines.length - 1) * lineHeight + 18
+    );
+    const boxY = boxBottom - boxHeight;
 
 
     // ------------------------------------
@@ -3757,7 +4098,7 @@ function drawDialogue() {
     ctx.fillText(
         speaker,
         22,
-        shipDialogue ? 161 : 171
+        boxY + 16
     );
 
 
@@ -3768,16 +4109,7 @@ function drawDialogue() {
     ctx.font = shipDialogue ? "10px Arial" : "11px Arial";
     ctx.fillStyle = "#ffffff";
 
-    const maxWidth = 270;
-    const lines = wrapTextLines(text, maxWidth);
-
-
-    // ------------------------------------
-    // Draw wrapped lines
-    // ------------------------------------
-
-    let y = shipDialogue ? 177 : 190;
-    const lineHeight = shipDialogue ? 11 : 13;
+    let y = boxY + textOffset;
 
     for (let i = 0; i < lines.length; i++) {
 
@@ -3800,8 +4132,8 @@ function drawDialogue() {
 
     ctx.fillText(
         "SPACE to continue",
-        shipDialogue ? 22 : 22,
-        shipDialogue ? 219 : 217
+        22,
+        boxBottom - 8
     );
 }
 
@@ -5934,38 +6266,129 @@ function drawRegionScene() {
     drawRegionalNPC();
 }
 
+const INVENTORY_TABS = ["Weapons", "Armor", "Keys", "Items"];
+let inventoryTab = 0;
+let inventoryScroll = 0;
+const INVENTORY_VISIBLE_ROWS = 7;
+
+function getInventoryCategory(item) {
+    if (equipmentDefinitions.weapon[item]) {
+        return 0;
+    }
+
+    if (equipmentDefinitions.armor[item]) {
+        return 1;
+    }
+
+    return item.endsWith("-key") ? 2 : 3;
+}
+
 function drawInventory() {
 
     if (!inventoryOpen) {
         return;
     }
 
-    ctx.fillStyle = "rgba(15, 18, 17, 0.92)";
+    ctx.fillStyle = "rgba(15, 18, 17, 0.94)";
     ctx.fillRect(24, 24, 272, 192);
 
     ctx.strokeStyle = "#d6b56c";
     ctx.lineWidth = 2;
     ctx.strokeRect(24, 24, 272, 192);
 
+    ctx.textAlign = "left";
     ctx.fillStyle = "#d6b56c";
     ctx.font = "bold 14px Georgia";
-    ctx.fillText("Inventory", 40, 48);
+    ctx.fillText("Inventory", 40, 46);
 
-    ctx.fillStyle = "#ffffff";
+    ctx.font = "9px Arial";
+    ctx.fillStyle = "#aaaaaa";
+    ctx.textAlign = "right";
+    ctx.fillText(
+        `Lv ${player.level}  HP ${player.maxHealth}  ATK ${getPlayerWeaponDamage()}  DEF ${getPlayerArmorReduction()}`,
+        280,
+        46
+    );
+
+    INVENTORY_TABS.forEach((label, index) => {
+        const x = 34 + index * 62;
+        const selected = index === inventoryTab;
+        const count = worldState.inventory.filter((item) => getInventoryCategory(item) === index).length;
+
+        ctx.fillStyle = selected ? "#d6b56c" : "#2c332f";
+        ctx.fillRect(x, 54, 58, 16);
+        ctx.fillStyle = selected ? "#171717" : "#cccccc";
+        ctx.font = "bold 9px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText(`${label} (${count})`, x + 29, 65);
+    });
+
+    ctx.textAlign = "left";
+
+    const allItems = worldState.inventory.filter((item) => getInventoryCategory(item) === inventoryTab);
+    const gear = inventoryTab === 0 ? equipmentDefinitions.weapon : equipmentDefinitions.armor;
+    const equippedTier = inventoryTab === 0 ? player.weaponLevel : player.armorLevel;
+    const statName = inventoryTab === 0 ? "Damage" : "Defense";
+
+    if (inventoryTab <= 1) {
+        allItems.sort((a, b) => gear[b].tier - gear[a].tier);
+    }
+
+    const maxScroll = Math.max(0, allItems.length - INVENTORY_VISIBLE_ROWS);
+    inventoryScroll = Math.max(0, Math.min(maxScroll, inventoryScroll));
+    const items = allItems.slice(inventoryScroll, inventoryScroll + INVENTORY_VISIBLE_ROWS);
+
     ctx.font = "11px Arial";
 
-    if (worldState.inventory.length === 0) {
-        ctx.fillText("Your inventory is empty.", 40, 76);
-    } else {
-        worldState.inventory.forEach((item, index) => {
-            const itemName = getItemName(item);
-            ctx.fillText(`- ${itemName}`, 40, 76 + index * 18);
+    if (allItems.length === 0) {
+        ctx.fillStyle = "#aaaaaa";
+        ctx.fillText(`No ${INVENTORY_TABS[inventoryTab].toLowerCase()} yet.`, 40, 92);
+    } else if (inventoryTab <= 1) {
+        items.forEach((item, index) => {
+            const y = 90 + index * 16;
+            const tier = gear[item].tier;
+            const diff = tier - equippedTier;
+
+            ctx.fillStyle = gear[item].color;
+            ctx.fillRect(40, y - 8, 8, 8);
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(getItemName(item), 54, y);
+
+            ctx.textAlign = "right";
+            ctx.fillStyle = "#dddddd";
+            ctx.fillText(`${statName} ${tier}`, 220, y);
+            ctx.fillStyle = diff === 0 ? "#d6b56c" : diff > 0 ? "#7fd18b" : "#d98080";
+            ctx.fillText(diff === 0 ? "Equipped" : (diff > 0 ? `+${diff}` : `${diff}`), 272, y);
+            ctx.textAlign = "left";
         });
+    } else {
+        ctx.fillStyle = "#ffffff";
+        items.forEach((item, index) => {
+            ctx.fillText(`- ${getItemName(item)}`, 40, 90 + index * 16);
+        });
+    }
+
+    if (maxScroll > 0) {
+        const trackTop = 78;
+        const trackHeight = INVENTORY_VISIBLE_ROWS * 16;
+        const thumbHeight = Math.max(12, trackHeight * INVENTORY_VISIBLE_ROWS / allItems.length);
+        const thumbY = trackTop + (trackHeight - thumbHeight) * inventoryScroll / maxScroll;
+
+        ctx.fillStyle = "#2c332f";
+        ctx.fillRect(280, trackTop, 4, trackHeight);
+        ctx.fillStyle = "#d6b56c";
+        ctx.fillRect(280, thumbY, 4, thumbHeight);
     }
 
     ctx.fillStyle = "#aaaaaa";
     ctx.font = "9px Arial";
-    ctx.fillText("Press I or Escape to close", 40, 198);
+    ctx.fillText(
+        maxScroll > 0
+            ? "Left/Right: tab    Up/Down: scroll    I: close"
+            : "Left/Right: switch tab    I or Escape: close",
+        40,
+        206
+    );
 }
 
 function getJournalEntriesForLand(landId) {
@@ -6256,6 +6679,9 @@ function getItemName(item) {
         "samurai-sword": "Samurai Sword",
         "shogun-sword": "Shogun Sword",
         "oni-blade": "Oni Blade",
+        "kaga-blade": "Kaga Blade",
+        "oni-armor": "Oni Armor",
+        "kaga-armor": "Kaga Armor",
         "leather-armor": "Leather Armor",
         "warrior-armor": "Warrior Armor",
         "samurai-armor": "Samurai Armor",
@@ -8016,11 +8442,10 @@ function drawNagasakiActivity() {
     ctx.fillStyle = "#c7c5b6";
     ctx.font = "8px Arial";
 
-    const status = run.type === "bonsai" ? "Trim only the crossing branch and dead tip."
-        : run.type === "gravel" ? "Draw broad, quiet curves around the stones."
-        : run.type === "water" ? "Turn channels until every route piece aligns."
-        : run.type === "lantern" ? "Clean, gather all five pieces, then build bottom-up."
-        : "Hang all five bells, then repeat each light pattern.";
+    const hint = getNagasakiHint(run);
+    const status = run.state === "ready"
+        ? "Peaceful and untimed. Nothing here can go wrong."
+        : hint.goal;
 
     ctx.fillText(status, 160, 42);
     ctx.textAlign = "left";
@@ -8064,7 +8489,7 @@ function drawNagasakiActivity() {
         ctx.fillStyle = "rgba(21, 25, 21, 0.9)";
         ctx.fillRect(22, 211, 276, 20);
         ctx.fillStyle = "#f0e6c8";
-        ctx.font = "8px Arial";
+        ctx.font = run.message.length > 52 ? "7px Arial" : "8px Arial";
         ctx.textAlign = "center";
         ctx.fillText(run.message, 160, 224);
         ctx.textAlign = "left";
@@ -8072,6 +8497,7 @@ function drawNagasakiActivity() {
 
     ctx.fillStyle = "#c9c3aa";
     ctx.font = "7px Arial";
+    ctx.fillText(hint.how, 12, 237);
     ctx.textAlign = "right";
     ctx.fillText("B / Esc: leave", 308, 237);
     ctx.textAlign = "left";
@@ -8089,89 +8515,113 @@ function drawNagasakiActivityReady(run, title) {
     ctx.fillText(title, 160, 98);
     ctx.fillStyle = "#ffffff";
     ctx.font = "9px Arial";
-    const instruction = run.type === "bonsai" ? "Keep the strong silhouette; cut two marked branches."
-        : run.type === "gravel" ? "Drag across the bed, or use arrows to rake."
-        : run.type === "water" ? "Tap a channel to turn it; arrows + Space also work."
-        : run.type === "lantern" ? "Tap or Space to begin cleaning the lantern."
-        : "Tap bells to hang them; arrows + Space also work.";
-    ctx.fillText(instruction, 160, 121);
+    const [goalLine, howLine] = NAGASAKI_READY_TEXT[run.type];
+
+    ctx.fillText("GOAL", 160, 118);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(goalLine, 160, 132);
+    ctx.fillText(howLine, 160, 146);
     ctx.fillStyle = "#b9c5ae";
-    ctx.fillText("No rush. Mistakes have no penalty.", 160, 139);
-    ctx.fillText("Press Space or tap to begin. B leaves.", 160, 157);
+    ctx.fillText("No timer, no penalty. B leaves.", 160, 160);
+    ctx.fillText("Press Space or tap to begin.", 160, 171);
     ctx.textAlign = "left";
 }
 
 function drawNagasakiBonsaiActivity(run) {
 
+    const branches = NAGASAKI_BONSAI_BRANCHES;
+
     ctx.fillStyle = "#d6c9a8";
     ctx.fillRect(24, 64, 272, 142);
-    ctx.fillStyle = "#a4936d";
-    ctx.fillRect(38, 185, 166, 5);
-    ctx.fillRect(56, 190, 5, 14);
-    ctx.fillRect(180, 190, 5, 14);
 
-    // Reference silhouette
-    ctx.fillStyle = "rgba(67, 102, 69, 0.22)";
-    ctx.fillRect(224, 80, 52, 94);
-    ctx.fillStyle = "#53734f";
-    ctx.fillRect(248, 91, 4, 76);
-    ctx.fillRect(230, 112, 42, 4);
-    ctx.fillRect(234, 133, 34, 4);
-    ctx.fillRect(240, 151, 24, 4);
-    ctx.fillStyle = "#5c664f";
-    ctx.font = "7px Arial";
-    ctx.fillText("SHAPE", 237, 78);
-
-    const branches = [
-        { x1: 120, y1: 180, x2: 128, y2: 83, label: "Leader", color: "#5a3d27" },
-        { x1: 126, y1: 120, x2: 75, y2: 105, label: "Crossing", color: "#995b43" },
-        { x1: 126, y1: 134, x2: 184, y2: 109, label: "Balanced", color: "#5a3d27" },
-        { x1: 124, y1: 151, x2: 73, y2: 145, label: "Dead tip", color: "#93654b" },
-        { x1: 122, y1: 163, x2: 177, y2: 151, label: "Young", color: "#5a3d27" }
-    ];
+    // Dotted outline the finished tree should sit inside.
+    ctx.save();
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = "rgba(67, 102, 69, 0.7)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(125, 130, 70, 58, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
 
     ctx.fillStyle = "#5a3d27";
     ctx.fillRect(104, 178, 34, 7);
     ctx.fillStyle = "#785b38";
     ctx.fillRect(110, 181, 22, 3);
+    ctx.strokeStyle = "#5a3d27";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(120, 180);
+    ctx.lineTo(128, 83);
+    ctx.stroke();
+    ctx.fillStyle = "#315e3c";
+    ctx.beginPath();
+    ctx.ellipse(128, 86, 16, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
 
     branches.forEach((branch, index) => {
-        ctx.strokeStyle = run.trimmed.includes(index) ? "#c8b995" : branch.color;
-        ctx.lineWidth = index === 0 ? 5 : 3;
+        const cut = run.trimmed.includes(index);
+        const selected = run.cursor === index;
+
+        if (cut) {
+            ctx.strokeStyle = "#c8b995";
+            ctx.lineWidth = branch.width;
+            ctx.beginPath();
+            ctx.moveTo(branch.x1, branch.y1);
+            ctx.lineTo(branch.x1 + (branch.x2 - branch.x1) * 0.12, branch.y1 + (branch.y2 - branch.y1) * 0.12);
+            ctx.stroke();
+            return;
+        }
+
+        ctx.strokeStyle = branch.dead ? "#9a9588" : "#5a3d27";
+        ctx.lineWidth = branch.width;
         ctx.beginPath();
         ctx.moveTo(branch.x1, branch.y1);
         ctx.lineTo(branch.x2, branch.y2);
         ctx.stroke();
 
-        if (!run.trimmed.includes(index)) {
-            ctx.fillStyle = index === 3 ? "#8c6b50" : "#315e3c";
+        if (!branch.dead) {
+            ctx.fillStyle = "#315e3c";
             ctx.beginPath();
-            ctx.ellipse(branch.x2, branch.y2, 14, 7, 0, 0, Math.PI * 2);
+            ctx.ellipse(branch.x2, branch.y2, 13, 6, 0, 0, Math.PI * 2);
             ctx.fill();
         }
 
-        if (index === 1 || index === 3) {
-            ctx.fillStyle = "#f0c76b";
+        if (selected) {
+            ctx.strokeStyle = run.inspected === index ? "#f0c76b" : "#ffffff";
+            ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.arc(branch.x2, branch.y2, 3, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.arc(branch.x2, branch.y2, 11, 0, Math.PI * 2);
+            ctx.stroke();
         }
+
+        ctx.fillStyle = "#fff4bf";
+        ctx.font = "bold 8px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText(String(index + 1), branch.x2, branch.y2 + 3);
     });
 
     ctx.fillStyle = "#3e3228";
-    ctx.fillRect(42, 68, 160, 19);
+    ctx.fillRect(232, 70, 60, 116);
     ctx.fillStyle = "#f0e6c8";
-    ctx.font = "8px Arial";
-    ctx.fillText("Gold marks show crossing and dead branches.", 48, 81);
-
+    ctx.font = "bold 7px Arial";
+    ctx.textAlign = "left";
+    ctx.fillText("PRUNE", 237, 82);
+    ctx.font = "7px Arial";
+    [
+        "- dead wood", "- drooping", "  branches", "- strays past", "  the outline",
+        "- the thinner of", "  two crossing", "", "Keep the rest."
+    ].forEach((line, index) => ctx.fillText(line, 237, 94 + index * 10));
     branches.forEach((branch, index) => {
-        const x = 32 + index * 54;
+        const x = 28 + index * 38;
+        const cut = run.trimmed.includes(index);
+
         ctx.fillStyle = run.cursor === index ? "#d6b56c" : "#3e4d3e";
-        ctx.fillRect(x, 192, 50, 16);
+        ctx.fillRect(x, 192, 36, 14);
         ctx.fillStyle = run.cursor === index ? "#1c211d" : "#ffffff";
         ctx.font = "7px Arial";
         ctx.textAlign = "center";
-        ctx.fillText(`${index + 1} ${run.trimmed.includes(index) ? "cut" : branch.label}`, x + 25, 203);
+        ctx.fillText(cut ? `${index + 1} cut` : String(index + 1), x + 18, 202);
     });
     ctx.textAlign = "left";
 }
@@ -8193,17 +8643,6 @@ function drawNagasakiGravelActivity(run) {
         ctx.fillRect(x - radius / 2, y - radius / 3, radius, 2);
     });
 
-    ctx.save();
-    ctx.setLineDash([3, 4]);
-    ctx.strokeStyle = "rgba(86, 108, 87, 0.65)";
-    ctx.lineWidth = 1;
-    for (const [radius, yOffset] of [[22, 0], [32, 5], [42, 10]]) {
-        ctx.beginPath();
-        ctx.ellipse(158, 156 + yOffset, radius * 2, radius, 0, 0.15, Math.PI * 1.65);
-        ctx.stroke();
-    }
-    ctx.restore();
-
     if (run.rakePoints.length > 1) {
         ctx.strokeStyle = "#777365";
         ctx.lineWidth = 2;
@@ -8218,12 +8657,22 @@ function drawNagasakiGravelActivity(run) {
         ctx.stroke();
     }
 
+    NAGASAKI_GRAVEL_GUIDE.forEach((sample, index) => {
+        const covered = run.gravelCovered.includes(index);
+
+        ctx.fillStyle = covered ? "#4f8a5a" : "#33513a";
+        ctx.fillRect(sample.x - 1.5, sample.y - 1.5, 3, 3);
+    });
+
+    if (!run.rakeDragging) {
+        ctx.strokeStyle = "#f0c76b";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(run.rakeCursor.x - 4, run.rakeCursor.y - 4, 8, 8);
+    }
+
     ctx.fillStyle = "#f0e6c8";
     ctx.font = "8px Arial";
-    ctx.fillText("Reference: broad ripples flowing around the stones", 34, 99);
-    ctx.textAlign = "right";
-    ctx.fillText(`${Math.min(100, Math.floor(run.rakeLength / 2.4))}% raked`, 286, 218);
-    ctx.textAlign = "left";
+    ctx.fillText("Rake over the dots until they turn green.", 34, 99);
 }
 
 function drawNagasakiWaterActivity(run) {
@@ -8254,7 +8703,7 @@ function drawNagasakiWaterActivity(run) {
             dirs[(dirs.indexOf(port) + rotation) % 4]
         );
 
-        ctx.strokeStyle = "#b58a58";
+        ctx.strokeStyle = channel.route && rotation === 0 ? "#5fb3d4" : "#b58a58";
         ctx.lineWidth = 6;
         ctx.lineCap = "square";
         ports.forEach((port) => {
@@ -8270,14 +8719,33 @@ function drawNagasakiWaterActivity(run) {
         ctx.fillRect(cx - 3, cy - 3, 6, 6);
     });
 
-    ctx.fillStyle = "#8aa99c";
-    ctx.font = "8px Arial";
-    ctx.fillText("SPRING", 33, 133);
-    ctx.textAlign = "right";
-    ctx.fillText("POND", 287, 186);
+    ctx.fillStyle = "#4a90b0";
+    ctx.fillRect(32, 148, 30, 22);
+    ctx.fillRect(194, 186, 58, 10);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "7px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText("SPRING", 47, 162);
+    ctx.fillText("POND", 223, 194);
     ctx.textAlign = "left";
     ctx.fillStyle = "#f0e6c8";
-    ctx.fillText("Tap any piece to turn it clockwise.", 34, 204);
+    ctx.font = "8px Arial";
+    ctx.fillText("Water flows from the spring, through the pieces, to the pond.", 34, 206);
+}
+
+function drawNagasakiLanternPiece(shape, left, top, scale, fill) {
+
+    ctx.fillStyle = fill;
+    shape.rects.forEach(([x, y, w, h]) => {
+        ctx.fillRect(left + x * scale, top + y * scale, w * scale, h * scale);
+    });
+
+    if (shape.window) {
+        const [x, y, w, h] = shape.window;
+
+        ctx.fillStyle = "#3e3b34";
+        ctx.fillRect(left + x * scale, top + y * scale, w * scale, h * scale);
+    }
 }
 
 function drawNagasakiLanternActivity(run) {
@@ -8288,44 +8756,73 @@ function drawNagasakiLanternActivity(run) {
     ctx.fillRect(24, 178, 272, 28);
 
     if (run.state === "cleaning") {
-        drawNagasakiLantern(152, 144, run.cleanCount >= 3);
-        ctx.fillStyle = "#f0e6c8";
-        ctx.font = "9px Arial";
-        ctx.textAlign = "center";
-        ctx.fillText(`Brush the lantern: ${run.cleanCount}/3`, 160, 194);
-        ctx.textAlign = "left";
-    } else if (run.state === "collecting") {
-        drawNagasakiLantern(152, 144, true);
-        NAGASAKI_LANTERN_PIECE_POINTS.forEach((point, index) => {
-            const found = run.foundPieces.includes(index);
-            ctx.fillStyle = found ? "#76836c" : "#d6b56c";
-            ctx.fillRect(point.x - 6, point.y - 5, 12, 10);
-            ctx.fillStyle = found ? "#9ba58f" : "#5b5144";
-            ctx.fillRect(point.x - 3, point.y - 2, 6, 4);
+        ctx.save();
+        ctx.translate(160, 138);
+        ctx.scale(3, 3);
+        drawNagasakiLantern(0, 0, false);
+        ctx.restore();
+
+        NAGASAKI_LANTERN_MOSS.forEach((moss, index) => {
+            if (!run.mossCleared.includes(index)) {
+                ctx.fillStyle = "#4c7a45";
+                ctx.beginPath();
+                ctx.ellipse(moss.x, moss.y, 8, 5, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = "#6a9a5c";
+                ctx.fillRect(moss.x - 3, moss.y - 2, 3, 2);
+            }
         });
-        ctx.fillStyle = "#1e2620";
-        ctx.fillRect(34, 185, 252, 17);
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "8px Arial";
-        ctx.textAlign = "center";
-        ctx.fillText(`Found ${run.foundPieces.length}/5 pieces. Tap each glint.`, 160, 197);
-        ctx.textAlign = "left";
-    } else if (run.state === "assembling") {
-        drawNagasakiLantern(152, 152, true);
-        ctx.fillStyle = "#1e2620";
-        ctx.fillRect(24, 184, 272, 22);
-        NAGASAKI_LANTERN_PARTS.forEach((part, index) => {
-            const x = 27 + index * 54;
-            ctx.fillStyle = index < run.assembly.length
-                ? "#d6b56c"
-                : run.cursor === index ? "#8e9b78" : "#485c4c";
-            ctx.fillRect(x, 187, 50, 16);
-            ctx.fillStyle = "#ffffff";
-            ctx.font = "6px Arial";
-            ctx.textAlign = "center";
-            ctx.fillText(part, x + 25, 198);
+
+        ctx.strokeStyle = "#f0c76b";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(run.rakeCursor.x, run.rakeCursor.y, 7, 0, Math.PI * 2);
+        ctx.stroke();
+    } else {
+        const stack = NAGASAKI_LANTERN_STACK;
+        const next = run.assembly.length;
+        const blink = Math.floor(performance.now() / 350) % 2 === 0;
+
+        NAGASAKI_LANTERN_SHAPES.forEach((shape, index) => {
+            const left = stack.x + (-shape.w / 2 + 1) * stack.scale;
+            const top = stack.y + NAGASAKI_LANTERN_STACK_TOPS[index] * stack.scale;
+            const placed = run.assembly.includes(index);
+
+            drawNagasakiLanternPiece(
+                shape, left, top, stack.scale, placed ? "#9c9b8e" : "rgba(60, 70, 58, 0.35)"
+            );
+
+            if (index === next) {
+                ctx.strokeStyle = blink ? "#f0c76b" : "#b8923f";
+                ctx.lineWidth = 2;
+                ctx.strokeRect(
+                    left - 2, top - 2, shape.w * stack.scale + 4, shape.h * stack.scale + 4
+                );
+            }
         });
-        ctx.textAlign = "left";
+
+        NAGASAKI_LANTERN_TRAY.forEach((part, cell) => {
+            if (run.assembly.includes(part)) {
+                return;
+            }
+
+            const shape = NAGASAKI_LANTERN_SHAPES[part];
+            const scale = 1.6;
+            const cx = 162 + (cell % 3) * 44 + 20;
+            const cy = 76 + Math.floor(cell / 3) * 52 + 24;
+
+            ctx.fillStyle = run.cursor === cell ? "#8e9b78" : "#a9a18a";
+            ctx.fillRect(cx - 20, cy - 24, 40, 48);
+            drawNagasakiLanternPiece(
+                shape, cx - shape.w * scale / 2, cy - shape.h * scale / 2, scale, "#6e6c62"
+            );
+
+            if (run.cursor === cell) {
+                ctx.strokeStyle = "#ffffff";
+                ctx.lineWidth = 1;
+                ctx.strokeRect(cx - 20, cy - 24, 40, 48);
+            }
+        });
     }
 }
 
@@ -8366,6 +8863,11 @@ function drawNagasakiBellActivity(run) {
         ctx.font = "bold 8px Arial";
         ctx.textAlign = "center";
         ctx.fillText(String(bell + 1), x, 153);
+        if (run.state === "hanging" && run.cursor === bell && !hung) {
+            ctx.strokeStyle = "#f0c76b";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x - 16, 82, 32, 76);
+        }
         if (run.state === "ringing" && run.cursor === bell) {
             ctx.strokeStyle = "#476b54";
             ctx.lineWidth = 2;
@@ -8382,7 +8884,9 @@ function drawNagasakiBellActivity(run) {
         ? `Hang bells: ${run.bellsHung.length}/5`
         : run.state === "listening"
             ? `Listen to the pattern: ${run.bellRound + 1}/3`
-            : `Repeat the pattern: ${run.bellStep}/${NAGASAKI_BELL_SEQUENCES[run.bellRound].length}`;
+            : run.state === "complete"
+                ? "All three patterns repeated."
+                : `Repeat the pattern: ${run.bellStep}/${NAGASAKI_BELL_SEQUENCES[run.bellRound].length}`;
     ctx.fillText(message, 160, 187);
     ctx.textAlign = "left";
 }
@@ -9609,7 +10113,7 @@ function drawSakurajimaRun() {
         ctx.stroke();
     });
 
-    const sleeperPhase = (run.elapsed * SAKURA_SECTION_SPEEDS[section] * 1.5) % 22;
+    const sleeperPhase = (run.elapsed * 190 / SAKURA_APPROACH_FRAMES) % 22;
     for (let sleeper = 0; sleeper < 10; sleeper++) {
         const depth = ((sleeper * 22 + sleeperPhase) % 190) / 190;
         const y = 78 + depth * 160;
@@ -9630,11 +10134,11 @@ function drawSakurajimaRun() {
     }
 
     const sectionEvents = SAKURA_RUN_EVENTS.map((event, index) => ({ event, index }))
-        .filter(({ event, index }) => !run.resolved.has(index) && event.at - run.elapsed <= 145 && event.at - run.elapsed >= -2);
+        .filter(({ event, index }) => !run.resolved.has(index) &&         event.at - run.elapsed <= SAKURA_APPROACH_FRAMES && event.at - run.elapsed >= -2);
 
     sectionEvents.forEach(({ event }) => {
         const timeToImpact = event.at - run.elapsed;
-        const depth = Math.max(0.06, Math.min(1, 1 - timeToImpact / 145));
+                const depth = Math.max(0.06, Math.min(1, 1 - timeToImpact / SAKURA_APPROACH_FRAMES));
         const lane = 160 + (event.lane - 1) * (8 + depth * 64);
         const scale = 0.38 + depth * 0.92;
         const halfLane = 7 + depth * 22;
@@ -9681,11 +10185,17 @@ function drawSakurajimaRun() {
                 ctx.ellipse(lane, y - 13 * scale, halfLane * 0.8, 11 * scale, 0, 0, Math.PI * 2);
                 ctx.fill();
             }
-        } else if (event.type === "stone") {
-            ctx.fillStyle = "#dfbd72";
+        } else if (event.type === "coin") {
+            ctx.fillStyle = "#8a6a1c";
             ctx.beginPath();
-            ctx.arc(lane, y, 4 * scale, 0, Math.PI * 2);
+            ctx.arc(lane, y - 6 * scale, 6.5 * scale, 0, Math.PI * 2);
             ctx.fill();
+            ctx.fillStyle = "#f5cf55";
+            ctx.beginPath();
+            ctx.arc(lane, y - 6 * scale, 5 * scale, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#fff0a8";
+            ctx.fillRect(lane - 2.5 * scale, y - 9 * scale, 2 * scale, 4 * scale);
         }
     });
 
@@ -9700,10 +10210,10 @@ function drawSakurajimaRun() {
     ctx.font = "9px Arial";
     ctx.fillText(SAKURA_SECTION_NAMES[section], 15, 19);
     ctx.fillStyle = "#e0ad5d";
-    ctx.fillText(`Stones ${run.stones}`, 15, 33);
+    ctx.fillText(`Coins ${run.coins % SAKURA_COINS_PER_LIFE}/${SAKURA_COINS_PER_LIFE} = +1 life`, 15, 33);
 
-    for (let heart = 0; heart < 3; heart++) {
-        const x = 181 + heart * 17;
+    for (let heart = 0; heart < SAKURA_MAX_HEARTS; heart++) {
+        const x = 120 + heart * 23;
         ctx.fillStyle = heart < run.hearts ? "#d9534f" : "#524543";
         ctx.fillRect(x, 15, 6, 6);
         ctx.fillRect(x + 10, 15, 6, 6);
@@ -9742,9 +10252,11 @@ function drawSakurajimaRun() {
         if (run.state === "intro") {
             ctx.fillText("The mountain trembles. Rocks tumble down the slope", 160, 111);
             ctx.fillText("as a cloud of ash rises behind you.", 160, 123);
-            ctx.fillText("Left / Right: lanes   Up: jump   Down: duck", 160, 141);
+            ctx.fillText("Left / Right: lanes   Up: jump   Down: duck", 160, 138);
+            ctx.fillStyle = "#f0c76b";
+            ctx.fillText("Drive through gold coins: 10 earns an extra life!", 160, 150);
             ctx.fillStyle = "#d6b56c";
-            ctx.fillText("Space or Jump to start. B leaves.", 160, 159);
+            ctx.fillText("Space or Jump to start. B leaves.", 160, 166);
         } else {
             ctx.fillText(run.message, 160, 119);
             ctx.fillStyle = run.state === "won" ? "#d6b56c" : "#ffffff";
@@ -9765,8 +10277,17 @@ function drawSakurajimaRun() {
         ctx.textAlign = "left";
     }
 
+    if (run.lifeFlash > 0 && run.state === "running") {
+        ctx.fillStyle = "rgba(60, 50, 12, 0.9)";
+        ctx.fillRect(100, 88, 120, 18);
+        ctx.fillStyle = "#f5cf55";
+        ctx.font = "bold 9px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("+1 LIFE!", 160, 101);
+        ctx.textAlign = "left";
+    }
+
     if (run.hitFlash > 0 && run.state === "running") {
-        ctx.fillStyle = "rgba(191, 55, 39, 0.18)";
         ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
         ctx.fillStyle = "rgba(113, 44, 37, 0.9)";
         ctx.fillRect(57, 59, 206, 18);
@@ -10125,6 +10646,32 @@ const SUPABASE_URL = "https://nlmzhunatkxspgdymhfr.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_aRgrcWpEhVRdq5fDC5Kn6Q_A05Gc0vc";
 const CLOUD_SAVE_CACHE_PREFIX = "ronin:cloud-save:";
 const LAST_EMAIL_KEY = "ronin:lastEmail";
+const REMEMBERED_USER_KEY = "ronin:lastUser";
+const CLOUD_TIMEOUT_MS = 8000;
+
+// Weak connections often hang instead of failing; give up so play can continue from local saves.
+function withTimeout(promise, ms = CLOUD_TIMEOUT_MS) {
+
+    if (!navigator.onLine) {
+        return Promise.reject(new Error("The device is offline."));
+    }
+
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Network timed out.")), ms))
+    ]);
+}
+
+function readRememberedUser() {
+
+    try {
+        const user = JSON.parse(localStorage.getItem(REMEMBERED_USER_KEY));
+
+        return user && typeof user.id === "string" ? user : null;
+    } catch (error) {
+        return null;
+    }
+}
 const SAVE_VERSION = 1;
 // Captured before the Supabase client strips the auth tokens from the URL.
 let passwordRecoveryPending = /(^|[#&?])type=recovery\b/.test(window.location.hash + window.location.search);
@@ -10346,12 +10893,12 @@ async function fetchCloudSave(userId, slot) {
         throw new Error("Supabase client library did not load.");
     }
 
-    const { data, error } = await supabaseClient
+    const { data, error } = await withTimeout(supabaseClient
         .from("player_saves")
         .select("save_data, updated_at")
         .eq("user_id", userId)
         .eq("slot", slot)
-        .maybeSingle();
+        .maybeSingle());
 
     if (error) {
         throw error;
@@ -10516,6 +11063,29 @@ function applySave(save) {
     updateCamera();
 }
 
+// Fullscreen needs a user gesture, so arm it for the next touch. iPhone Safari
+// has no Fullscreen API; there the home-screen install is the way to go full screen.
+function requestPhoneFullscreen() {
+
+    const root = document.documentElement;
+
+    if (
+        !window.matchMedia("(pointer: coarse)").matches ||
+        document.fullscreenElement ||
+        !root.requestFullscreen
+    ) {
+        return;
+    }
+
+    document.addEventListener("pointerup", () => {
+        root.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+
+        if (screen.orientation && screen.orientation.lock) {
+            screen.orientation.lock("landscape").catch(() => {});
+        }
+    }, { once: true });
+}
+
 async function startGameForUser(user, slot = null) {
 
     if (!user || !user.id) {
@@ -10537,6 +11107,7 @@ async function startGameForUser(user, slot = null) {
 
     try {
         localStorage.setItem(LAST_EMAIL_KEY, user.email || "");
+        localStorage.setItem(REMEMBERED_USER_KEY, JSON.stringify({ id: user.id, email: user.email || "" }));
     } catch (error) {
         // The cloud session remains usable if local storage is unavailable.
     }
@@ -10640,6 +11211,7 @@ async function beginSlot(slot, fresh) {
         loginScreen.hidden = true;
         slotScreen.hidden = true;
         document.body.classList.add("in-game");
+        requestPhoneFullscreen();
         gamePaused = false;
         gameStarted = true;
         lastFrameTime = 0;
@@ -10703,10 +11275,10 @@ async function loadSlotSummaries() {
     let cloudFailed = false;
 
     try {
-        const { data, error } = await supabaseClient
+        const { data, error } = await withTimeout(supabaseClient
             .from("player_saves")
             .select("slot, save_data, updated_at")
-            .eq("user_id", currentUser.id);
+            .eq("user_id", currentUser.id));
 
         if (error) {
             throw error;
@@ -10885,6 +11457,7 @@ async function deleteAccount() {
 
         try {
             localStorage.removeItem(LAST_EMAIL_KEY);
+            localStorage.removeItem(REMEMBERED_USER_KEY);
         } catch (storageError) {
             // Nothing else to clean up.
         }
@@ -10911,14 +11484,47 @@ function showLoginScreen(message) {
     loginEmail.value = "";
     loginPassword.value = "";
     setLoginMessage(message || "");
+    updateOfflineButton();
 }
+
+const offlineButton = document.getElementById("offlineButton");
+
+function updateOfflineButton() {
+
+    const remembered = readRememberedUser();
+
+    offlineButton.hidden = !remembered;
+    offlineButton.textContent = remembered
+        ? `Play offline as ${remembered.email || "last player"}`
+        : "";
+}
+
+// Uses the saves already on this device; they sync once the connection and login are back.
+offlineButton.addEventListener("click", () => {
+
+    const remembered = readRememberedUser();
+
+    if (remembered) {
+        startGameForUser({ id: remembered.id, email: remembered.email });
+    }
+});
 
 async function logOut() {
 
     await leaveCurrentSave();
 
+    try {
+        localStorage.removeItem(REMEMBERED_USER_KEY);
+    } catch (error) {
+        // Nothing else to clean up.
+    }
+
     if (supabaseClient) {
-        await supabaseClient.auth.signOut();
+        try {
+            await supabaseClient.auth.signOut({ scope: "local" });
+        } catch (error) {
+            console.warn("Ronin could not clear the cloud session.", error);
+        }
     }
 
     currentUser = null;
@@ -10938,8 +11544,10 @@ async function submitLogin(createAccount) {
         return;
     }
 
-    if (!supabaseClient) {
-        setLoginMessage("Supabase client did not load. Check your connection and reload.");
+    if (!supabaseClient || !navigator.onLine) {
+        setLoginMessage(navigator.onLine
+            ? "Supabase client did not load. Check your connection and reload."
+            : "You are offline. Logging in needs a connection; use the offline option below if you have played here before.");
         return;
     }
 
@@ -11108,33 +11716,70 @@ try {
     loginEmail.value = "";
 }
 
+// With no connection, resume as the last player so travel never blocks play.
+async function resumeOffline(reason) {
+
+    const remembered = readRememberedUser();
+
+    updateOfflineButton();
+
+    if (!remembered) {
+        setLoginMessage(reason);
+        return;
+    }
+
+    setLoginMessage("You are offline. Playing from saves on this device.");
+    await startGameForUser({ id: remembered.id, email: remembered.email });
+}
+
 async function restoreCloudSession() {
 
     if (!supabaseClient) {
-        setLoginMessage("Supabase client did not load. Check your connection and reload.");
+        await resumeOffline("Supabase client did not load. Check your connection and reload.");
         return;
     }
 
     try {
-        const { data, error } = await supabaseClient.auth.getSession();
+        const { data, error } = await withTimeout(supabaseClient.auth.getSession(), 6000);
 
         if (error) {
-            setLoginMessage("Could not restore your cloud session. Please log in again.");
+            if (!navigator.onLine) {
+                await resumeOffline("You are offline. Log in once while connected to play offline.");
+            } else {
+                setLoginMessage("Could not restore your cloud session. Please log in again.");
+            }
         } else if (data.session && data.session.user && !passwordRecoveryPending) {
             await startGameForUser(data.session.user);
+        } else if (!navigator.onLine && !passwordRecoveryPending) {
+            await resumeOffline("You are offline. Log in once while connected to play offline.");
         }
     } catch (error) {
         console.error(error);
-        setLoginMessage(`Could not restore your session: ${error && error.message ? error.message : "unknown error"}`);
+
+        if (!passwordRecoveryPending && readRememberedUser()) {
+            await resumeOffline("Could not reach the server.");
+        } else {
+            setLoginMessage(`Could not restore your session: ${error && error.message ? error.message : "unknown error"}`);
+        }
     }
 }
 
+updateOfflineButton();
 restoreCloudSession();
 
-window.addEventListener("online", () => {
-    if (currentUser && cloudSaveDirty) {
-        flushCloudSave();
+window.addEventListener("online", async () => {
+    if (!currentUser || !cloudSaveDirty) {
+        return;
     }
+
+    cloudSaveFailures = 0;
+
+    if (cloudSaveTimer !== null) {
+        clearTimeout(cloudSaveTimer);
+        cloudSaveTimer = null;
+    }
+
+    flushCloudSave();
 });
 
 
@@ -11237,6 +11882,28 @@ function getCanvasPoint(event) {
         y: (event.clientY - rect.top) / rect.height * GAME_HEIGHT
     };
 }
+
+canvas.addEventListener("pointerdown", (event) => {
+
+    if (!gameStarted || gamePaused || !inventoryOpen || gameMode !== "explore") {
+        return;
+    }
+
+    const { x, y } = getCanvasPoint(event);
+
+    if (y >= 54 && y <= 70) {
+        const tab = Math.floor((x - 34) / 62);
+
+        if (tab >= 0 && tab < INVENTORY_TABS.length && (x - 34) % 62 < 58) {
+            inventoryTab = tab;
+            inventoryScroll = 0;
+        }
+    } else if (x > 270 && y >= 78 && y <= 190) {
+        inventoryScroll = Math.max(0, inventoryScroll + (y < 134 ? -1 : 1));
+    }
+
+    event.preventDefault();
+});
 
 canvas.addEventListener("pointerdown", (event) => {
 

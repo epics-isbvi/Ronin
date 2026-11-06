@@ -125,10 +125,19 @@ canvas {
     bottom: calc(18px + env(safe-area-inset-bottom));
     width: 220px;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr;
+    grid-template-areas:
+        ". attack ."
+        "left . right"
+        ". block .";
     gap: 8px;
     touch-action: none;
 }
+
+#combatControls [data-combat-action="attack"] { grid-area: attack; }
+#combatControls [data-combat-action="block"] { grid-area: block; }
+#combatControls [data-combat-action="dodge-left"] { grid-area: left; }
+#combatControls [data-combat-action="dodge-right"] { grid-area: right; }
 
 #combatControls[hidden] {
     display: none;
@@ -139,6 +148,7 @@ canvas {
     border: 2px solid #d6b56c;
     background: rgba(23, 23, 23, 0.9);
     color: #ffffff;
+    padding: 0 2px;
     font: bold 11px Georgia, serif;
     touch-action: none;
 }
@@ -181,6 +191,14 @@ canvas {
 
     #combatControls {
         display: none !important;
+    }
+}
+
+
+@media (pointer: coarse) {
+
+    .keyboardOnly {
+        display: none;
     }
 }
 

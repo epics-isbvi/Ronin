@@ -11,7 +11,13 @@
     <meta name="apple-mobile-web-app-title" content="Ronin">
     <meta name="format-detection" content="telephone=no">
     <meta name="theme-color" content="#222222">
-
+    <link rel="manifest" href="manifest.webmanifest">
+    <script>
+        // Fix a mis-cased repo name (e.g. /ronin/) on the GitHub Pages host.
+        if (location.hostname.endsWith(".github.io") && /^\/ronin(\/|$)/i.test(location.pathname) && !/^\/Ronin(\/|$)/.test(location.pathname)) {
+            location.replace(location.pathname.replace(/^\/ronin/i, "/Ronin") + location.search + location.hash);
+        }
+    </script>
     <title>Ronin</title>
 
     <link rel="stylesheet" href="style.css">
@@ -30,9 +36,9 @@
         </div>
 
         <div id="combatControls" hidden>
-            <button type="button" data-combat-action="dodge-left">Dodge Left</button>
+            <button type="button" data-combat-action="dodge-left">&larr; Dodge</button>
             <button type="button" data-combat-action="block">Block</button>
-            <button type="button" data-combat-action="dodge-right">Dodge Right</button>
+            <button type="button" data-combat-action="dodge-right">Dodge &rarr;</button>
             <button type="button" data-combat-action="attack">Attack</button>
         </div>
 
@@ -97,8 +103,8 @@
             </label>
             <label class="checkRow"><input id="muteAudio" type="checkbox"> Mute all audio</label>
             <label class="checkRow"><input id="showObjective" type="checkbox"> Show objective hints</label>
-            <h2>Keyboard controls</h2>
-            <div id="bindingList"></div>
+            <h2 class="keyboardOnly">Keyboard controls</h2>
+            <div id="bindingList" class="keyboardOnly"></div>
             <p id="bindingMessage" role="alert" class="screenNote"></p>
             <div class="loginButtons">
                 <button type="button" id="resetBindings">Reset controls</button>
@@ -145,6 +151,7 @@
                 <button type="button" id="createButton">Create account</button>
             </div>
             <button type="button" id="forgotButton" class="linkButton">Forgot password?</button>
+            <button type="button" id="offlineButton" class="linkButton" hidden></button>
         </form>
         <form id="recoveryForm" hidden>
             <h1>RONIN</h1>
@@ -158,12 +165,17 @@
         </form>
     </div>
 
-    <script src="js/errors.js?v=19"></script>
+    <script src="js/errors.js?v=37"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="js/audio.js?v=19"></script>
-    <script src="js/settings.js?v=19"></script>
-    <script src="js/world.js?v=19"></script>
-    <script src="js/game.js?v=19"></script>
+    <script src="js/audio.js?v=37"></script>
+    <script src="js/settings.js?v=37"></script>
+    <script src="js/world.js?v=37"></script>
+    <script src="js/game.js?v=37"></script>
+    <script>
+        if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+            navigator.serviceWorker.register("sw.js").catch(() => {});
+        }
+    </script>
 
 </body>
 </html>
