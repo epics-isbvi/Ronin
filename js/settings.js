@@ -35,7 +35,7 @@ window.RoninInput = (function () {
     return { isTouch: () => touch, adapt };
 })();
 
-// Player settings: volume, objective hints, and keyboard remapping.
+// Player settings: volume and keyboard remapping.
 // Remapping works by translating the pressed key into the game's built-in key
 // before the game sees it, so the rest of the code never needs to know.
 const RoninSettings = (function () {
@@ -47,7 +47,8 @@ const RoninSettings = (function () {
         { id: "right", label: "Move right", fallback: "d" },
         { id: "interact", label: "Interact / confirm", fallback: " " },
         { id: "inventory", label: "Inventory", fallback: "i" },
-        { id: "journal", label: "Journal", fallback: "j" }
+        { id: "journal", label: "Journal", fallback: "j" },
+        { id: "objectives", label: "Objectives", fallback: "o" }
     ];
     const RESERVED = ["escape", "enter", "tab", "arrowup", "arrowdown", "arrowleft", "arrowright"];
 
@@ -55,7 +56,6 @@ const RoninSettings = (function () {
         music: 0.5,
         sfx: 0.7,
         muted: false,
-        showObjective: true,
         bindings: Object.fromEntries(ACTIONS.map((action) => [action.id, action.fallback]))
     });
 
@@ -75,9 +75,14 @@ const RoninSettings = (function () {
                     music: Number.isFinite(saved.music) ? saved.music : base.music,
                     sfx: Number.isFinite(saved.sfx) ? saved.sfx : base.sfx,
                     muted: saved.muted === true,
-                    showObjective: saved.showObjective !== false,
                     bindings: { ...base.bindings, ...(saved.bindings || {}) }
                 };
+                if (!Object.prototype.hasOwnProperty.call(saved.bindings || {}, "objectives") &&
+                    ACTIONS.some((action) => action.id !== "objectives" && settings.bindings[action.id] === "o")) {
+                    const used = new Set(Object.values(settings.bindings));
+                    settings.bindings.objectives = "pqrstuvxyzbcdefghiklmn0123456789".split("").find((key) => !used.has(key));
+                    console.warn(`Objectives use ${settings.bindings.objectives.toUpperCase()} because O is already bound. Change it in Settings.`);
+                }
             }
         } catch (error) {
             settings = defaults();
@@ -145,7 +150,6 @@ const RoninSettings = (function () {
     const musicSlider = document.getElementById("musicVolume");
     const sfxSlider = document.getElementById("sfxVolume");
     const muteBox = document.getElementById("muteAudio");
-    const objectiveBox = document.getElementById("showObjective");
     const helpControls = document.getElementById("helpControls");
 
     function renderBindings() {
@@ -182,13 +186,15 @@ const RoninSettings = (function () {
             "Move: the joystick on the left",
             "Talk / examine / confirm: the A button",
             "Back / close menus / flee a duel: the B button",
-            "Inventory, journal and settings: the Menu button",
+            "Inventory, journal, objectives and settings: the Menu button",
+            "Inventory > Items: tap the shovel or rod to equip; A uses it near soil or water",
             "Duels: dodge left/right, block and strike when the opening appears"
         ] : [
             `Move: ${bound("up")} ${bound("left")} ${bound("down")} ${bound("right")} or the arrow keys (joystick on touch)`,
             `Talk / examine / confirm: ${bound("interact")} (A button on touch)`,
             "Back / close menus / flee a duel: Escape (B button on touch)",
-            `Inventory: ${bound("inventory")}   Journal: ${bound("journal")}`,
+            `Inventory: ${bound("inventory")}   Journal: ${bound("journal")}   Objectives: ${bound("objectives")}`,
+            "Inventory > Items: select the shovel or rod and confirm to equip; interact to use it",
             "Pause menu: Menu button (touch) or Escape",
             "Duels: dodge left/right, block and strike when the opening appears"
         ];
@@ -206,7 +212,6 @@ const RoninSettings = (function () {
         musicSlider.value = Math.round(settings.music * 100);
         sfxSlider.value = Math.round(settings.sfx * 100);
         muteBox.checked = settings.muted;
-        objectiveBox.checked = settings.showObjective;
         renderBindings();
     }
 
@@ -240,11 +245,6 @@ const RoninSettings = (function () {
         settings.muted = muteBox.checked;
         persist();
         applyToAudio();
-    });
-
-    objectiveBox.addEventListener("change", () => {
-        settings.showObjective = objectiveBox.checked;
-        persist();
     });
 
     document.getElementById("resetBindings").addEventListener("click", () => {

@@ -58,11 +58,16 @@ const JOURNAL_ENTRIES = [
     { land: "kagoshima", title: "The Runaway Cart", flag: "sakurajima-run-completed", art: "volcano", text: "The mountain tested my reactions. The Old Warrior reminded me that strength also means knowing when to wait." },
     { land: "kagoshima", title: "Watch the Shoulder", flag: "former-comrade-style-prepared", art: "stance", text: "Jubei waits for an opponent's intent before drawing. Patience may be the first defense." },
     { land: "tokyo-return", title: "The Final Duel", flag: "final-duel-won", art: "duel", text: "Jubei still believes loyalty was his duty. He did not ask me to agree, only to understand his choice." },
-    { land: "tokyo-return", title: "Nothing Left to Prove", flag: "final-ending-completed", art: "sheath", text: "I no longer need the world to remember Father kindly. I know what he chose, and why." }
+    { land: "tokyo-return", title: "Nothing Left to Prove", flag: "final-ending-completed", art: "sheath", text: "I no longer need the world to remember Father kindly. I know what he chose, and why." },
+    { land: "tokyo-return", title: "Agent K's Password", flag: "agent-k-final-met", art: "scroll", text: "Password for the Order's internal records: TARO WAS RIGHT." }
 ];
 
 let gamePaused = false;
 let gameStarted = false;
+let agentKMazeWrongTurns = 0;
+let labyrinthWrongTurnInside = false;
+let agentKRoomReturnScene = null;
+let agentKNagasakiWaitFrames = 0;
 
 // ========================================
 // OBJECTIVES
@@ -77,6 +82,8 @@ const OUTBOUND_KEYS = [
 function getSceneLand(scene) {
 
     return scene === "indoor" ? "tokyo" :
+        scene === "agent-k-hideout" ? (agentKRoomReturnScene === "oirase-gorge" ? "aomori" : "hakodate") :
+        scene === "agent-k-mine" ? "kagoshima" :
         scene === "goryokaku" ? "hakodate" :
         scene === "inari-hall" || scene === "oirase-gorge" ? "aomori" :
         scene === "warehouse" || scene === "yakuza-room" ? "sakata" :
@@ -93,6 +100,53 @@ function getLandName(land) {
 function hasOutboundKey(index) {
 
     return worldState.inventory.includes(OUTBOUND_KEYS[index]);
+}
+
+function removeInventoryItem(item) {
+
+    const index = worldState.inventory.indexOf(item);
+
+    if (index !== -1) {
+        worldState.inventory.splice(index, 1);
+    }
+}
+
+function getCompletedObjectives() {
+
+    const flags = worldState.flags;
+    const completed = [];
+    const addFlag = (flag, text) => {
+        if (flags[flag] === true) {
+            completed.push(text);
+        }
+    };
+    const addKey = (key, text) => {
+        if (hasInventoryItem(key)) {
+            completed.push(text);
+        }
+    };
+
+    addFlag("traveler-spoken", "Speak with the Old Traveler in Tokyo.");
+    addFlag("hut-key-found", "Find the cabin key near the hut.");
+    addFlag("wood-sword-found", "Unlock the cabin and take the wooden sword.");
+    addFlag("fathers-sword-found", "Train with the Sensei and earn Father's Sword.");
+    addKey("east-key", "Receive the key to Hakodate.");
+    addFlag("daimyo-defeated", "Defeat the Daimyo in Goryokaku.");
+    addKey("aomori-key", "Receive the key to Aomori.");
+    addFlag("inari-daimyo-defeated", "Defeat the Lady Daimyo in Aomori.");
+    addKey("sakata-key", "Receive the key to Sakata.");
+    addFlag("yakuza-boss-defeated", "Defeat the Yakuza Boss in Sakata.");
+    addKey("kanazawa-key", "Receive the key to Kanazawa.");
+    addFlag("kanazawa-daimyo-defeated", "Defeat the Lord of Kanazawa.");
+    addKey("busan-key", "Receive the key to Busan.");
+    addKey("nagasaki-key", "Receive the key to Nagasaki.");
+    addFlag("nagasaki-truth-learned", "Learn the truth about Father's past in Nagasaki.");
+    addKey("kagoshima-key", "Receive the key to Kagoshima.");
+    addKey("tokyo-key", "Receive the key back to Tokyo.");
+    addFlag("returned-to-tokyo", "Return to Tokyo.");
+    addFlag("final-duel-won", "Confront Sakuma Jubei in Tokyo.");
+    addFlag("final-ending-completed", "Resolve the final confrontation.");
+    return completed;
 }
 
 function getCurrentObjective() {
@@ -123,7 +177,7 @@ function getCurrentObjective() {
         }
 
         if (!flags["hut-key-found"]) {
-            return "Search the trees near the hut for the iron key.";
+            return "Search the trees near the hut for the cabin key.";
         }
 
         if (!flags["wood-sword-found"]) {
@@ -135,7 +189,7 @@ function getCurrentObjective() {
         }
 
         if (!flags["east-key-found"]) {
-            return "Show Father's Sword to the Old Traveler to receive the east gate key.";
+            return "Show Father's Sword to the Old Traveler to receive the key to Hakodate.";
         }
 
         return "Take the east gate out of Tokyo toward Hakodate.";
@@ -239,26 +293,37 @@ function teaOnKey(key) {
 const DRAGON_DANCE_ROUNDS = [
     {
         name: "The Sea Breeze",
-        beat: 48,
+        beat: 90,
         notes: ["left", "up", "right", "down", "left", "up", "right", "down", "left", "right", "up", "down"]
     },
     {
         name: "The Dragon's Tail",
-        beat: 39,
+        beat: 60,
         notes: ["left", "up", "right", "up", "left", "down", "right", "down", "up", "left", "down", "right", "up", "right", "down", "left"]
     },
     {
         name: "The Nine-Tailed Dragon",
-        beat: 32,
+        beat: 36,
         notes: ["up", "left", "down", "right", "up", "right", "down", "left", "up", "left", "down", "right", "right", "up", "left", "down", "up", "right", "left", "down"]
     }
 ];
+
+const AGENT_K_DANCE_ROUNDS = [
+    { name: "Operation: Perfect Beat", beat: 60, notes: ["left", "up", "right", "down", "left", "right", "up", "down", "right", "left", "down", "up", "right", "down", "left", "up"] },
+    { name: "Operation: Perfect Beat", beat: 45, notes: ["up", "right", "down", "left", "up", "down", "right", "left", "down", "up", "left", "right", "up", "left", "down", "right", "up", "down"] },
+    { name: "Operation: Perfect Beat", beat: 28, notes: ["right", "left", "up", "down", "right", "up", "left", "down", "up", "right", "down", "left", "up", "left", "right", "down", "left", "up", "down", "right"] }
+];
+
+function getDragonDanceRounds(run = danceRun) {
+
+    return run?.secret ? AGENT_K_DANCE_ROUNDS : DRAGON_DANCE_ROUNDS;
+}
 
 const DRAGON_DANCE_INTERLUDES = [
     [
         { speaker: "Choreographer", text: "You found the pulse! The fan club is awake now. Try not to frighten them with your feet." },
         { speaker: "Taro", text: "I thought I was doing rather well." },
-        { speaker: "Choreographer", text: "That was the warm-up. The Dragon's Tail is twice as quick." }
+        { speaker: "Choreographer", text: "That was the warm-up. The Dragon's Tail is quicker." }
     ],
     [
         { speaker: "Elder Master", text: "A dragon does not fight the current. It listens, then turns with it." },
@@ -270,6 +335,38 @@ const DRAGON_DANCE_INTERLUDES = [
 const DANCE_PERFECT_WINDOW = 4;
 const DANCE_GOOD_WINDOW = 9;
 const DANCE_REQUIRED_ACCURACY = 0.8;
+
+function advanceAgentKSakataSequence(door) {
+
+    const required = [1, 4, 2, 1];
+    const progressFlags = [
+        "agent-k-sakata-sequence-1",
+        "agent-k-sakata-sequence-2",
+        "agent-k-sakata-sequence-3"
+    ];
+    const currentStep = progressFlags.reduce(
+        (completed, flag, index) => worldState.flags[flag] ? index + 1 : completed,
+        0
+    );
+    progressFlags.forEach((flag) => delete worldState.flags[flag]);
+
+    if (door !== required[currentStep]) {
+        if (door === required[0]) {
+            worldState.flags[progressFlags[0]] = true;
+        }
+        return;
+    }
+
+    if (currentStep === required.length - 1) {
+        if (!worldState.inventory.includes("agent-k-hut-key")) {
+            worldState.inventory.push("agent-k-hut-key");
+            pickupAnimation = { item: "agent-k-hut-key", timer: 60 };
+        }
+        worldState.flags["agent-k-sakata-key-found"] = true;
+    } else {
+        worldState.flags[progressFlags[currentStep]] = true;
+    }
+}
 
 function beginDragonDanceRound(roundIndex) {
 
@@ -284,9 +381,10 @@ function beginDragonDanceRound(roundIndex) {
     danceRun.feedbackTimer = 60;
 }
 
-function startDragonDance() {
+function startDragonDance(secret = false) {
 
     danceRun = {
+        secret,
         state: "ready",
         round: 0,
         tick: 0,
@@ -311,16 +409,52 @@ function startDragonDance() {
 
 function leaveDragonDance() {
 
+    const secretWon = danceRun?.secret && danceRun.secretWon;
     danceRun = null;
     danceInput = null;
     gameMode = "explore";
     setDanceControlsVisible(false);
     releaseAllKeys();
+
+    if (secretWon) {
+        activeInteraction = {
+            id: "agent-k-busan-meeting",
+            x: player.x + 24,
+            y: player.y,
+            width: 16,
+            height: 24,
+            speaker: "Agent K",
+            agentKAppearance: true,
+            dialogue: [
+                "Well. I have to admit, I didn't expect anyone to make it through that.",
+                "The Order has spent centuries perfecting its surveillance techniques, its secret codes, and its methods of controlling information. Apparently, nobody thought to prepare for a K-pop emergency.",
+                "I may have underestimated you. But seriously, there's something important I need you to know.",
+                "I've recovered documents about the Order's structure and the people who helped suppress Taro's history. I used to be one of those people.",
+                "I genuinely believed I was doing the right thing. The Order gave me a purpose, access to its archives, and taught me that questioning its decisions was dangerous.",
+                "Victoria changed that. She didn't just show me that the Order was lying. She showed me why the truth mattered.",
+                "I think I'm starting to understand why she trusts you. And please, let's never speak of that dance routine again. — K"
+            ],
+            setsFlag: "agent-k-busan-song-complete"
+        };
+        interactionDialogueIndex = 0;
+    }
 }
 
 function finishDragonDance() {
 
     danceRun.state = "results";
+
+    if (danceRun.secret) {
+        const total = AGENT_K_DANCE_ROUNDS.reduce(
+            (sum, round) => sum + round.notes.length,
+            0
+        );
+        const accuracy = danceRun.hits / total;
+        danceRun.rating = accuracy >= 0.9 ? "Perfect Beat" : "Stage Survivor";
+        danceRun.secretWon = true;
+        danceRun.feedback = "Somebody backstage applauds.";
+        return;
+    }
 
     if (!worldState.flags["dragon-dance-completed"]) {
         worldState.flags["dragon-dance-completed"] = true;
@@ -346,7 +480,8 @@ function finishDragonDance() {
 function resolveDragonDanceInput(direction) {
 
     const run = danceRun;
-    const chart = DRAGON_DANCE_ROUNDS[run.round];
+    const rounds = getDragonDanceRounds(run);
+    const chart = rounds[run.round];
     const expected = chart.notes[run.step];
     const beat = (run.step + 1) * chart.beat;
     const delta = run.tick - beat;
@@ -387,7 +522,8 @@ function resolveDragonDanceInput(direction) {
 function settleDragonDanceRound() {
 
     const run = danceRun;
-    const chart = DRAGON_DANCE_ROUNDS[run.round];
+    const rounds = getDragonDanceRounds(run);
+    const chart = rounds[run.round];
     const requiredHits = Math.ceil(chart.notes.length * DANCE_REQUIRED_ACCURACY);
 
     if (run.roundHits < requiredHits) {
@@ -403,7 +539,7 @@ function settleDragonDanceRound() {
     run.state = "round-clear";
     run.timer = 75;
     run.feedbackKind = "hit";
-    run.feedback = run.round === DRAGON_DANCE_ROUNDS.length - 1
+    run.feedback = run.round === rounds.length - 1
         ? "The final pose! Hold it!"
         : "The troupe lands the pose in perfect unison!";
 }
@@ -474,8 +610,11 @@ function updateDragonDance() {
         run.timer--;
 
         if (run.timer <= 0) {
-            if (run.round + 1 >= DRAGON_DANCE_ROUNDS.length) {
+            const rounds = getDragonDanceRounds(run);
+            if (run.round + 1 >= rounds.length) {
                 finishDragonDance();
+            } else if (run.secret) {
+                beginDragonDanceRound(run.round + 1);
             } else {
                 run.state = "interlude";
                 run.interludeIndex = 0;
@@ -506,7 +645,7 @@ function updateDragonDance() {
     }
 
     run.tick++;
-    const chart = DRAGON_DANCE_ROUNDS[run.round];
+    const chart = getDragonDanceRounds(run)[run.round];
     const beat = (run.step + 1) * chart.beat;
 
     if (run.step < chart.notes.length && run.tick > beat + DANCE_GOOD_WINDOW) {
@@ -1170,6 +1309,8 @@ const SAKURA_SECTION_LENGTH = SAKURA_RUN_DURATION / 3;
 const SAKURA_APPROACH_FRAMES = 100;
 const SAKURA_COINS_PER_LIFE = 10;
 const SAKURA_MAX_HEARTS = 5;
+const SAKURA_JUMP_FRAMES = 40;
+const SAKURA_DUCK_FRAMES = 36;
 
 // Fixed seed so every run is the same course, with hazards getting denser by section.
 function buildSakurajimaEvents() {
@@ -1184,8 +1325,9 @@ function buildSakurajimaEvents() {
         ["timber", "overhang", "boulder", "gap", "vent", "falling"],
         ["timber", "overhang", "boulder", "gap", "vent", "falling", "falling"]
     ];
-    const doubleChance = [0, 0.25, 0.4];
+    const doubleChance = [0.05, 0.3, 0.5];
     const events = [];
+    const coinPlans = [];
     const addHazard = (at, lane, pool) => {
         const type = pool[Math.floor(rand() * pool.length)];
         const event = { at, lane, type };
@@ -1209,24 +1351,48 @@ function buildSakurajimaEvents() {
         }
 
         if (rand() < 0.45) {
-            const coinLane = Math.floor(rand() * 3);
-
-            for (let coin = 0; coin < 3; coin++) {
-                events.push({ at: at + 34 + coin * 12, lane: coinLane, type: "coin" });
-            }
+            coinPlans.push({ at, lane: Math.floor(rand() * 3) });
         }
 
-        at += 84 - section * 8 + Math.floor(rand() * 12);
+        at += [82, 74, 68][section] + Math.floor(rand() * 12);
     }
+
+    // Keep the projected coin sprites clear of hazards and each other.
+    const clearance = 36;
+    const spacing = 14;
+    let previousCoinLane = -1;
+    let coinGroup = 0;
+    coinPlans.forEach((plan) => {
+        const nextHazard = events.find((event) => event.type !== "coin" && event.at > plan.at);
+        const nextAt = nextHazard ? nextHazard.at : SAKURA_RUN_DURATION;
+        const gap = nextAt - plan.at;
+
+        if (gap >= clearance * 2) {
+            const count = Math.min(3, 1 + Math.floor((gap - clearance * 2) / spacing));
+            const first = Math.floor((plan.at + nextAt - (count - 1) * spacing) / 2);
+            const lane = plan.at >= SAKURA_SECTION_LENGTH && plan.lane === previousCoinLane
+                ? (plan.lane + 1 + coinGroup % 2) % 3 : plan.lane;
+            for (let index = 0; index < count; index++) {
+                events.push({
+                    at: first + index * spacing,
+                    lane,
+                    type: "coin",
+                    elevated: plan.at >= 600 && coinGroup % 2 === 0 && index === count - 1
+                });
+            }
+            previousCoinLane = lane;
+            coinGroup++;
+        }
+    });
 
     return events.sort((first, second) => first.at - second.at);
 }
 
 const SAKURA_RUN_EVENTS = buildSakurajimaEvents();
+const SAKURA_COIN_INDEXES = SAKURA_RUN_EVENTS.flatMap((event, index) => event.type === "coin" ? [index] : []);
+const SAKURA_TOTAL_COINS = SAKURA_COIN_INDEXES.length;
 
 const SAKURA_SECTION_NAMES = ["Lower Slopes", "The Ash Field", "Final Descent"];
-const SAKURA_SECTION_SPEEDS = [4.8, 5.7, 6.5];
-
 function startSakurajimaRun() {
 
     sakurajimaRun = {
@@ -1245,6 +1411,8 @@ function startSakurajimaRun() {
         cartWobble: 0,
         ash: 0.12,
         coins: 0,
+        collectedCoins: new Set(),
+        coinFlash: 0,
         lifeFlash: 0,
         resolved: new Set(),
         section: 0,
@@ -1252,7 +1420,7 @@ function startSakurajimaRun() {
         message: "",
         resultTimer: 0
     };
-    sakurajimaInput = null;
+    sakurajimaInput = [];
     setSakurajimaControlsVisible(true);
     gameMode = "sakurajima-run";
 }
@@ -1261,6 +1429,13 @@ function finishSakurajimaRun(success) {
 
     const run = sakurajimaRun;
     run.rewardGranted = false;
+    run.secretReward = success && SAKURA_TOTAL_COINS > 0 &&
+        run.coins === SAKURA_TOTAL_COINS &&
+        SAKURA_COIN_INDEXES.every((index) => run.collectedCoins.has(index)) &&
+        !worldState.flags["agent-k-mine-cache-found"];
+    if (run.secretReward) {
+        worldState.flags["agent-k-mine-route-found"] = true;
+    }
 
     if (success && !worldState.flags["sakurajima-run-completed"]) {
         worldState.flags["sakurajima-run-completed"] = true;
@@ -1275,7 +1450,9 @@ function finishSakurajimaRun(success) {
     run.state = success ? "won" : "failed";
     run.resultTimer = 60;
     run.message = success
-        ? "Taro escapes the ash and reaches the safe trail."
+        ? run.secretReward
+            ? "Every coin! A hidden cache awaits."
+            : "Taro escapes the ash and reaches the safe trail."
         : run.hearts <= 0
             ? "The cart is overwhelmed by the falling debris."
             : "The ash cloud catches the cart. Try the trail again.";
@@ -1283,12 +1460,15 @@ function finishSakurajimaRun(success) {
 
 function leaveSakurajimaRun() {
 
+    const foundSecretReward = sakurajimaRun?.secretReward &&
+        !worldState.flags["agent-k-mine-cache-found"];
     sakurajimaRun = null;
-    sakurajimaInput = null;
+    sakurajimaInput = [];
     gameMode = "explore";
     setSakurajimaControlsVisible(false);
-    player.x = 448;
-    player.y = 144;
+    currentScene = foundSecretReward ? "agent-k-mine" : "kagoshima";
+    player.x = foundSecretReward ? 144 : 448;
+    player.y = foundSecretReward ? 176 : 144;
     player.direction = "down";
     updateCamera();
     releaseAllKeys();
@@ -1302,9 +1482,10 @@ function hitSakurajimaObstacle(run, event) {
 
     run.hearts--;
     run.hits++;
-    run.invulnerable = 45;
+    run.invulnerable = 75;
     run.hitFlash = 16;
     run.cartWobble = 28;
+    RoninAudio.play("hurt");
     run.message = event.type === "vent"
         ? "Steam bursts across the track!"
         : event.type === "falling"
@@ -1323,12 +1504,12 @@ function sakurajimaVentActive(run, event) {
 
 function sakurajimaEventIsAvoidable(run, event) {
 
-    if (run.lane !== event.lane) {
+    if (Math.round(run.laneVisual) !== event.lane) {
         return true;
     }
 
     if (event.type === "timber") {
-        return run.jumpFrames > 0;
+        return getSakurajimaJumpHeight(run) >= 8;
     }
 
     if (event.type === "overhang") {
@@ -1342,39 +1523,51 @@ function sakurajimaEventIsAvoidable(run, event) {
     return false;
 }
 
+function getSakurajimaJumpHeight(run) {
+
+    return run.jumpFrames > 0
+        ? Math.sin((SAKURA_JUMP_FRAMES - run.jumpFrames) / SAKURA_JUMP_FRAMES * Math.PI) * 28
+        : 0;
+}
+
+function queueSakurajimaInput(action) {
+
+    sakurajimaInput.push(action);
+}
+
 function sakurajimaRunOnKey(key) {
 
     if (key === "escape" || key === "b") {
-        sakurajimaInput = "leave";
+        queueSakurajimaInput("leave");
     } else if (key === "arrowleft" || key === "a") {
-        sakurajimaInput = "left";
+        queueSakurajimaInput("left");
     } else if (key === "arrowright" || key === "d") {
-        sakurajimaInput = "right";
+        queueSakurajimaInput("right");
     } else if (key === "arrowup" || key === "w" || key === " ") {
-        sakurajimaInput = "jump";
+        queueSakurajimaInput("jump");
     } else if (key === "arrowdown" || key === "s") {
-        sakurajimaInput = "duck";
+        queueSakurajimaInput("duck");
     }
 }
 
 function updateSakurajimaRun() {
 
     const run = sakurajimaRun;
-    const input = sakurajimaInput;
-    sakurajimaInput = null;
+    const inputs = sakurajimaInput;
+    sakurajimaInput = [];
 
     if (!run) {
         leaveSakurajimaRun();
         return;
     }
 
-    if (input === "leave") {
+    if (inputs.includes("leave")) {
         leaveSakurajimaRun();
         return;
     }
 
     if (run.state === "intro") {
-        if (input === "jump" || input === "duck") {
+        if (inputs.includes("jump") || inputs.includes("duck")) {
             run.state = "running";
         }
 
@@ -1382,7 +1575,7 @@ function updateSakurajimaRun() {
     }
 
     if (run.state === "won" || run.state === "failed") {
-        if (input === "jump") {
+        if (inputs.includes("jump")) {
             if (run.state === "failed") {
                 startSakurajimaRun();
             } else {
@@ -1396,26 +1589,48 @@ function updateSakurajimaRun() {
     if (run.invulnerable > 0) run.invulnerable--;
     if (run.hitFlash > 0) run.hitFlash--;
     if (run.lifeFlash > 0) run.lifeFlash--;
+    if (run.coinFlash > 0) run.coinFlash--;
     if (run.cartWobble > 0) run.cartWobble--;
     if (run.jumpFrames > 0) run.jumpFrames--;
     if (run.jumpCooldown > 0) run.jumpCooldown--;
     if (run.duckFrames > 0) run.duckFrames--;
     if (run.duckCooldown > 0) run.duckCooldown--;
 
-    if (input === "left") run.lane = Math.max(0, run.lane - 1);
-    if (input === "right") run.lane = Math.min(2, run.lane + 1);
-    if (input === "jump" && run.jumpCooldown === 0) {
-        run.jumpFrames = 50;
-        run.duckFrames = 0;
-        run.jumpCooldown = 72;
-    }
-    if (input === "duck" && run.duckCooldown === 0) {
-        run.duckFrames = 46;
-        run.jumpFrames = 0;
-        run.duckCooldown = 60;
-    }
+    let moved = false;
+    let acted = false;
+    inputs.forEach((input) => {
+        if (input === "left" || input === "right") {
+            if (moved) {
+                queueSakurajimaInput(input);
+            } else {
+                run.lane = Math.max(0, Math.min(2, run.lane + (input === "left" ? -1 : 1)));
+                moved = true;
+            }
+        } else if (input === "jump" || input === "duck") {
+            if (acted) {
+                queueSakurajimaInput(input);
+                return;
+            }
+            const cooldown = input === "jump" ? run.jumpCooldown : run.duckCooldown;
+            if (cooldown === 0) {
+                if (input === "jump") {
+                    run.jumpFrames = SAKURA_JUMP_FRAMES;
+                    run.duckFrames = 0;
+                    run.jumpCooldown = SAKURA_JUMP_FRAMES + 4;
+                } else {
+                    run.duckFrames = SAKURA_DUCK_FRAMES;
+                    run.jumpFrames = 0;
+                    run.duckCooldown = SAKURA_DUCK_FRAMES + 4;
+                }
+                acted = true;
+            } else if (cooldown <= 6) {
+                queueSakurajimaInput(input);
+                acted = true;
+            }
+        }
+    });
 
-    run.laneVisual += (run.lane - run.laneVisual) * 0.34;
+    run.laneVisual += (run.lane - run.laneVisual) * 0.45;
     run.elapsed++;
 
     const progress = run.elapsed / SAKURA_RUN_DURATION;
@@ -1442,8 +1657,12 @@ function updateSakurajimaRun() {
         run.resolved.add(index);
 
         if (event.type === "coin") {
-            if (run.lane === event.lane) {
+            if (Math.round(run.laneVisual) === event.lane &&
+                (!event.elevated || getSakurajimaJumpHeight(run) >= 16)) {
                 run.coins++;
+                run.collectedCoins.add(index);
+                run.coinFlash = 15;
+                RoninAudio.play("blip");
 
                 if (run.coins % SAKURA_COINS_PER_LIFE === 0 && run.hearts < SAKURA_MAX_HEARTS) {
                     run.hearts++;
@@ -1619,13 +1838,21 @@ function handleKeyPress(key) {
             : key === "arrowdown" || key === "s" ? 1 : 0;
 
         if (scroll) {
-            inventoryScroll = Math.max(0, inventoryScroll + scroll);
+            const count = worldState.inventory.filter((item) => getInventoryCategory(item) === inventoryTab).length;
+            inventorySelection = Math.max(0, Math.min(count - 1, inventorySelection + scroll));
+            inventoryScroll = Math.max(0, Math.min(inventorySelection, Math.max(inventoryScroll, inventorySelection - INVENTORY_VISIBLE_ROWS + 1)));
             return;
         }
 
         if (shift) {
             inventoryTab = (inventoryTab + INVENTORY_TABS.length + shift) % INVENTORY_TABS.length;
             inventoryScroll = 0;
+            inventorySelection = 0;
+            return;
+        }
+        if (key === " " || key === "enter") {
+            const items = worldState.inventory.filter((item) => getInventoryCategory(item) === inventoryTab);
+            toggleEquippedTool(items[inventorySelection]);
             return;
         }
     }
@@ -1698,12 +1925,23 @@ window.addEventListener("keydown", (event) => {
         return;
     }
 
+    const rawKey = event.key.toLowerCase();
+    const key = RoninSettings.translateKey(rawKey);
+
+    if (!objectivesScreen.hidden) {
+        if (key === "escape" || key === "o") {
+            event.preventDefault();
+            if (!event.repeat) {
+                closeObjectives();
+            }
+        }
+        return;
+    }
+
     // Full-screen panels (slots, settings, help, ending) own the keyboard.
     if (document.querySelector(".overlayScreen:not([hidden])")) {
         return;
     }
-
-    const rawKey = event.key.toLowerCase();
 
     if (event.ctrlKey && rawKey === "d") {
         event.preventDefault();
@@ -1714,8 +1952,6 @@ window.addEventListener("keydown", (event) => {
 
         return;
     }
-
-    const key = RoninSettings.translateKey(rawKey);
 
     if (key === null) {
         return;
@@ -1728,7 +1964,7 @@ window.addEventListener("keydown", (event) => {
         key === "arrowright" ||
         key === " " ||
         key === "j" ||
-        key === "j" ||
+        key === "o" ||
         key === "i" ||
         key === "escape"
     ) {
@@ -1742,8 +1978,17 @@ window.addEventListener("keydown", (event) => {
     if (gamePaused) {
         if (key === "escape") {
             closePauseMenu();
+        } else if (key === "o" && !pauseMenu.hidden && !event.repeat) {
+            openObjectives();
         }
 
+        return;
+    }
+
+    if (key === "o") {
+        if (!event.repeat) {
+            openObjectives();
+        }
         return;
     }
 
@@ -1813,7 +2058,7 @@ cartControls.querySelectorAll("[data-cart-action]").forEach((button) => {
         event.preventDefault();
 
         if (gameStarted && !gamePaused && gameMode === "sakurajima-run") {
-            sakurajimaInput = button.dataset.cartAction;
+            queueSakurajimaInput(button.dataset.cartAction);
         }
     });
 });
@@ -1964,7 +2209,9 @@ function isSolidTile(tileX, tileY) {
         currentScene === "yakuza-room" ||
         currentScene === "kanazawa-castle" ||
         currentScene === "kenrokuen" ||
-        currentScene === "busan-home"
+        currentScene === "busan-home" ||
+        currentScene === "agent-k-hideout" ||
+        currentScene === "agent-k-mine"
         ? indoorMap
         : scrolling
             ? scrolling.map
@@ -2124,9 +2371,17 @@ function getSceneObstacles() {
     }
 
     if (currentScene === "sakata") {
-        return [...SAKATA_WAREHOUSES, ...sakataPagodaObstacles].concat(
+        const obstacles = [...SAKATA_WAREHOUSES, ...sakataPagodaObstacles].concat(
             worldState.flags["sakata-pagoda-cleared"] || DEBUG_UNLOCK_GATES ? [] : [sakataBarricade]
         );
+        if (worldState.flags["agent-k-sakata-key-found"]) {
+            obstacles.push(
+                { x: 80, y: 320, width: 64, height: 32 },
+                { x: 80, y: 352, width: 24, height: 16 },
+                { x: 120, y: 352, width: 24, height: 16 }
+            );
+        }
+        return obstacles;
     }
 
     if (currentScene === "warehouse") {
@@ -2789,7 +3044,14 @@ function isInteractionAvailable(interaction) {
 
 function isNearWater() {
 
-    const waterMap = regionalMaps[currentScene];
+    if (currentScene === "kenrokuen") {
+        return ((player.x + 12 - 160) / 82) ** 2 + ((player.y + 18 - 108) / 44) ** 2 <= 1;
+    }
+
+    const waterMap = currentScene === "tokyo" ? map : regionalMaps[currentScene] || scrollingScenes[currentScene]?.map;
+    if (!waterMap) {
+        return false;
+    }
     const margin = 4;
     const left = Math.floor((player.x + 5 - margin) / TILE_SIZE);
     const right = Math.floor((player.x + 19 + margin) / TILE_SIZE);
@@ -2809,23 +3071,16 @@ function isNearWater() {
 
 function getFishingSpot() {
 
-    const hasGear = ["fishing-rod", "fishing-line", "fishing-hook"].every(hasInventoryItem);
-
-    if (
-        currentScene === "hakodate" &&
-        hasGear &&
-        !worldState.flags["legend-armor-found"] &&
-        isNearWater()
-    ) {
-        return fishingSpot;
-    }
-
-    return undefined;
+    return hasInventoryItem("fishing-rod") && isNearWater() ? fishingSpot : undefined;
 }
 
 function startFishing() {
 
     fishing = {
+        tokyo: currentScene === "tokyo" && !worldState.flags["agent-k-pond-note"],
+        hakodate: currentScene === "hakodate" &&
+            ["fishing-line", "fishing-hook"].every(hasInventoryItem) &&
+            !worldState.flags["legend-armor-found"],
         state: "ready",
         timer: 0,
         message: "",
@@ -2837,12 +3092,172 @@ function startFishing() {
 
 function endFishing() {
 
+    const foundNote = fishing.tokyo && fishing.foundNote;
     if (fishing.final) {
         pickupAnimation = { item: "warrior-armor", timer: 60 };
     }
 
     fishing = null;
     gameMode = "explore";
+    if (foundNote) {
+        activeInteraction = {
+            id: "agent-k-pond-note",
+            speaker: "Agent K's note",
+            dialogue: [
+                "Well, well. Someone knows how to be patient.",
+                "If you're reading this, you've found something I rather hoped someone would eventually discover.",
+                "My name is Agent K. I work for the Order, or at least I did. These days, that description is becoming increasingly inaccurate.",
+                "I've been removing certain documents from the Order's archives. Documents that explain things the Order would very much prefer remained forgotten.",
+                "I've hidden pieces of this evidence throughout the places you'll visit. Victoria has helped me arrange things so that a sufficiently curious player might find them.",
+                "I can't explain everything yet. The Order has eyes and ears everywhere, and I would prefer to keep my head attached to my shoulders.",
+                "For now, just remember this: not everything you've been told about history is true.",
+                "Keep looking. There is considerably more beneath the surface than you might expect. — K"
+            ],
+            setsFlag: "agent-k-pond-note"
+        };
+        interactionDialogueIndex = 0;
+    }
+}
+
+function getAgentKEvidenceFlags() {
+
+    return [
+        "agent-k-pond-note",
+        "agent-k-maze-letter-found",
+        "agent-k-gorge-meeting",
+        "agent-k-sakata-letter-found",
+        "agent-k-garden-note-found",
+        "agent-k-busan-song-complete",
+        "agent-k-nagasaki-meeting",
+        "agent-k-mine-cache-found"
+    ];
+}
+
+function createAgentKFinalInteraction() {
+
+    const evidence = getAgentKEvidenceFlags();
+    const recoveredAll = evidence.every((flag) => worldState.flags[flag] === true);
+    const recoveredSome = evidence.some((flag) => worldState.flags[flag] === true);
+    const dialogue = [
+        "Well, here we are. I suppose I owe you a proper introduction.",
+        "I'm Agent K. Depending on which hidden corners you explored, we may have crossed paths before. If this is our first meeting, that's fine.",
+        "I was an agent of the Order. I believed in its mission, trusted its records, and followed its instructions.",
+        "Then Victoria uncovered a connection between my family's history and Taro. She found records the Order had spent generations concealing, and helped me understand what they meant.",
+        "I couldn't go back after that. Together, we began recovering documents and exposing the lies. Victoria helped arrange places where evidence could be kept safely.",
+        recoveredAll
+            ? "You've recovered every evidence cache I hid. That took more patience than I had any right to expect."
+            : recoveredSome
+                ? "You found some of the evidence I hid. The other caches can wait; none of them is needed for what comes next."
+                : "I hid evidence in places the Order would never think to look. You didn't need to find any of it to reach this conversation.",
+        "The Order eventually discovered what we were doing. They captured Victoria. I've been trying to get her out ever since.",
+        "I need your help accessing the Order's internal system. The password is the key to its records.",
+        "Remember this carefully: TARO WAS RIGHT",
+        "That's the password for the Order's internal records. I've also recorded it in your journal so you can refer to it later.",
+        "We're almost there. I couldn't have done this without you. Now let's go get Victoria."
+    ];
+
+    return {
+        id: "agent-k-final-reveal",
+        x: npc.x,
+        y: npc.y,
+        width: npc.width,
+        height: npc.height,
+        prompt: "Talk",
+        speaker: "Old Traveler",
+        dialogueSpeakers: dialogue.map((_, index) =>
+            index < 2 ? "Old Traveler" : "Agent K"
+        ),
+        dialogue,
+        agentKReveal: true,
+        setsFlag: "agent-k-final-met",
+        scene: "tokyo"
+    };
+}
+
+function updateAgentKNagasakiWait() {
+
+    const playerCenterX = player.x + player.width / 2;
+    const playerCenterY = player.y + player.height / 2;
+    const behindPond = currentScene === "nagasaki" &&
+        !player.moving &&
+        playerCenterX >= 356 && playerCenterX <= 396 &&
+        playerCenterY >= 72 && playerCenterY <= 104;
+
+    if (
+        !behindPond ||
+        !hasInventoryItem("kagoshima-key") ||
+        worldState.flags["agent-k-nagasaki-meeting"]
+    ) {
+        agentKNagasakiWaitFrames = 0;
+        return;
+    }
+
+    agentKNagasakiWaitFrames++;
+
+    if (agentKNagasakiWaitFrames < 600 || activeInteraction || pickupAnimation) {
+        return;
+    }
+
+    activeInteraction = createAgentKNagasakiMeeting();
+    interactionDialogueIndex = 0;
+    agentKNagasakiWaitFrames = 0;
+}
+
+function updateLabyrinthWrongTurn() {
+
+    if (currentScene !== "goryokaku" || !labyrinthGuardZones[0]) {
+        labyrinthWrongTurnInside = false;
+        return;
+    }
+
+    const playerBounds = {
+        x: player.x + 5,
+        y: player.y + 12,
+        width: 14,
+        height: 11
+    };
+    const firstWrongTurn = labyrinthGuardZones[0];
+    const insideWrongTurn = rectanglesOverlap(playerBounds, firstWrongTurn);
+
+    if (insideWrongTurn && !labyrinthWrongTurnInside) {
+        agentKMazeWrongTurns++;
+        if (agentKMazeWrongTurns >= 4) {
+            worldState.flags["agent-k-maze-chamber-open"] = true;
+        }
+    } else if (
+        !insideWrongTurn &&
+        agentKMazeWrongTurns > 0 &&
+        player.y + player.height < firstWrongTurn.y - 16
+    ) {
+        agentKMazeWrongTurns = 0;
+    }
+
+    labyrinthWrongTurnInside = insideWrongTurn;
+}
+
+function createAgentKNagasakiMeeting() {
+
+    return {
+        id: "agent-k-nagasaki-meeting",
+        x: player.x + 42,
+        y: player.y - 2,
+        width: 16,
+        height: 24,
+        prompt: "Talk",
+        speaker: "Agent K",
+        agentKAppearance: true,
+        dialogue: [
+            "I thought I'd catch you here.",
+            "I need you to know that Victoria helped me uncover the connection between my family's history and Taro. She helped me understand what the Order had done and why it mattered.",
+            "I owe her more than I can explain. But this is no longer just about recovering old documents.",
+            "The Order has begun to suspect that someone inside its ranks has been removing records. They've been investigating, and I think they're getting close.",
+            "Victoria took a considerable risk helping me. If the Order discovers what she's been doing, she'll be in serious trouble.",
+            "I have a plan, but I need more evidence before I can act. A cache is hidden in Kagoshima.",
+            "Find it, and we'll know more about what the Order is hiding. Then we can do something about it. — K"
+        ],
+        setsFlag: "agent-k-nagasaki-meeting",
+        scene: "nagasaki"
+    };
 }
 
 function updateFishing() {
@@ -2858,6 +3273,15 @@ function updateFishing() {
 
     if (fishing.state === "ready") {
         if (input === "action") {
+            if (fishing.tokyo) {
+                if (!worldState.flags["agent-k-pond-cast-one"]) {
+                    worldState.flags["agent-k-pond-cast-one"] = true;
+                } else if (!worldState.flags["agent-k-pond-cast-two"]) {
+                    worldState.flags["agent-k-pond-cast-two"] = true;
+                } else {
+                    fishing.noteCast = true;
+                }
+            }
             fishing.state = "casting";
             fishing.timer = 30;
             fishing.message = "";
@@ -2885,6 +3309,21 @@ function updateFishing() {
         }
     } else if (fishing.state === "bite") {
         if (input === "action") {
+            if (fishing.tokyo) {
+                fishing.state = "caught";
+                fishing.timer = 90;
+                fishing.foundNote = Boolean(fishing.noteCast);
+                fishing.message = fishing.foundNote
+                    ? "You reel in a sealed note."
+                    : "You reel in a small fish and let it go.";
+                return;
+            }
+            if (!fishing.hakodate) {
+                fishing.state = "caught";
+                fishing.timer = 90;
+                fishing.message = "You reel in a small fish and let it go.";
+                return;
+            }
             fishingCatches++;
             fishing.state = "caught";
             fishing.timer = 90;
@@ -2922,9 +3361,10 @@ function updateFishing() {
         fishing.timer--;
 
         if (fishing.timer <= 0 || (input === "action" && fishing.timer < 60)) {
-            if (fishing.final) {
+            if (fishing.final || fishing.foundNote) {
                 endFishing();
             } else {
+                fishing.noteCast = false;
                 fishing.state = "ready";
                 fishing.message = "";
             }
@@ -3573,36 +4013,43 @@ function getDigTarget() {
     }[player.direction];
     const column = Math.floor((player.x + 12 + offset[0] * 14) / TILE_SIZE);
     const row = Math.floor((player.y + 18 + offset[1] * 14) / TILE_SIZE);
-    const hakodateMap = regionalMaps.hakodate;
+    const activeMap = currentScene === "kenrokuen" ? indoorMap
+        : currentScene === "tokyo" ? map : regionalMaps[currentScene];
 
-    if (!hakodateMap[row] || hakodateMap[row][column] !== 0) {
+    if (!activeMap?.[row] || ![0, 2].includes(activeMap[row][column])) {
         return null;
     }
 
-    if (isPointInPolygon(column * TILE_SIZE + 8, row * TILE_SIZE + 8, goryokakuStar)) {
+    if (currentScene === "kenrokuen" &&
+        ((column * TILE_SIZE + 8 - 160) / 70) ** 2 +
+        ((row * TILE_SIZE + 8 - 108) / 32) ** 2 <= 1) {
+        return null;
+    }
+
+    if (
+        currentScene === "hakodate" &&
+        isPointInPolygon(column * TILE_SIZE + 8, row * TILE_SIZE + 8, goryokakuStar)
+    ) {
         return null;
     }
 
     return { column, row };
 }
 
+function getDigTileKey(target) {
+
+    return currentScene === "hakodate"
+        ? `${target.column},${target.row}`
+        : `${currentScene}:${target.column},${target.row}`;
+}
+
 function getDigSpot() {
 
-    if (
-        currentScene !== "hakodate" ||
-        !hasInventoryItem("shovel") ||
-        getActiveDigQuests().length === 0
-    ) {
+    if (!hasInventoryItem("shovel")) {
         return undefined;
     }
 
-    const target = getDigTarget();
-
-    if (!target || dugTiles.has(`${target.column},${target.row}`)) {
-        return undefined;
-    }
-
-    return digSpot;
+    return getDigTarget() ? { ...digSpot, scene: currentScene } : undefined;
 }
 
 function digAtTarget() {
@@ -3613,9 +4060,33 @@ function digAtTarget() {
         return;
     }
 
-    dugTiles.add(`${target.column},${target.row}`);
+    dugTiles.add(getDigTileKey(target));
 
-    const quests = getActiveDigQuests();
+    if (
+        currentScene === "kenrokuen" &&
+        target.column === 3 &&
+        target.row === 4 &&
+        !worldState.flags["agent-k-garden-note-found"]
+    ) {
+        activeInteraction = {
+            id: "agent-k-garden-note",
+            speaker: "Agent K's letter",
+            dialogue: [
+                "You may be wondering why I'm leaving a message for someone exploring Taro's world. Fair question.",
+                "The truth is that I need someone outside the Order. Someone who hasn't spent years being told what to think. Victoria believes you're the right person.",
+                "I wasn't so sure at first. But you found this without even knowing what you were looking for.",
+                "That takes a particular kind of curiosity. I've included evidence here. Read it carefully.",
+                "It concerns the connection between Taro and the Order, and it may help explain why the historical records were changed.",
+                "I wish I could be there to explain everything. But for now, I have to remain invisible. Keep going. — K"
+            ],
+            setsFlag: "agent-k-garden-note-found",
+            scene: "kenrokuen"
+        };
+        interactionDialogueIndex = 0;
+        return;
+    }
+
+    const quests = currentScene === "hakodate" ? getActiveDigQuests() : [];
     const buried = quests.find((fisherman) =>
         fisherman.dig.column === target.column && fisherman.dig.row === target.row
     );
@@ -3646,7 +4117,7 @@ function digAtTarget() {
         dialogue,
         items,
         setsFlag,
-        scene: "hakodate"
+        scene: currentScene
     };
     interactionDialogueIndex = 0;
 }
@@ -3721,12 +4192,48 @@ function runInteractionAction(action) {
         return;
     }
 
-    if (action === "trade-kenrokuen-lotus") {
-        const lotusIndex = worldState.inventory.indexOf("kenrokuen-lotus");
+    if (action === "start-agent-k-dragon-dance") {
+        startDragonDance(true);
+        return;
+    }
 
-        if (lotusIndex !== -1) {
-            worldState.inventory.splice(lotusIndex, 1);
+    if (action.startsWith("agent-k-sakata-door-")) {
+        advanceAgentKSakataSequence(Number(action.slice("agent-k-sakata-door-".length)));
+        return;
+    }
+
+    if (action === "enter-agent-k-hideout") {
+        agentKRoomReturnScene = currentScene;
+        worldState.flags["agent-k-hideout-entered"] = true;
+        if (currentScene === "oirase-gorge") {
+            worldState.flags["agent-k-gorge-meeting-active"] = true;
         }
+        currentScene = "agent-k-hideout";
+        player.x = 144;
+        player.y = 176;
+        player.direction = "up";
+        return;
+    }
+
+    if (action === "leave-agent-k-hideout") {
+        currentScene = agentKRoomReturnScene || "goryokaku";
+        agentKRoomReturnScene = null;
+        player.x = currentScene === "oirase-gorge" ? 88 : LABYRINTH_START.x;
+        player.y = currentScene === "oirase-gorge" ? 64 : LABYRINTH_START.y;
+        player.direction = "down";
+        return;
+    }
+
+    if (action === "leave-agent-k-mine") {
+        currentScene = "kagoshima";
+        player.x = 448;
+        player.y = 144;
+        player.direction = "down";
+        return;
+    }
+
+    if (action === "trade-kenrokuen-lotus") {
+        removeInventoryItem("kenrokuen-lotus");
 
         if (!worldState.inventory.includes("shogun-armor")) {
             worldState.inventory.push("shogun-armor");
@@ -3853,6 +4360,8 @@ function runInteractionAction(action) {
         player.x = GORYOKAKU_EXIT_ARRIVAL.x;
         player.y = GORYOKAKU_EXIT_ARRIVAL.y;
         player.direction = GORYOKAKU_EXIT_ARRIVAL.direction;
+        agentKMazeWrongTurns = 0;
+        labyrinthWrongTurnInside = false;
         return;
     }
 
@@ -3881,9 +4390,9 @@ function runInteractionAction(action) {
     if (action === "return-to-tokyo-story") {
         worldState.flags["returned-to-tokyo"] = true;
         currentScene = "tokyo";
-        player.x = TOKYO_ARRIVAL.x;
-        player.y = TOKYO_ARRIVAL.y;
-        player.direction = TOKYO_ARRIVAL.direction;
+        player.x = TOKYO_WEST_ARRIVAL.x;
+        player.y = TOKYO_WEST_ARRIVAL.y;
+        player.direction = TOKYO_WEST_ARRIVAL.direction;
         updateCamera();
         return;
     }
@@ -3955,6 +4464,55 @@ function getNearbyInteraction() {
     const playerCenterX = player.x + player.width / 2;
     const playerCenterY = player.y + player.height / 2;
 
+    if (
+        currentScene === "tokyo" &&
+        worldState.flags["final-duel-won"] &&
+        !worldState.flags["agent-k-final-met"] &&
+        Math.hypot(playerCenterX - (npc.x + npc.width / 2), playerCenterY - (npc.y + npc.height / 2)) < 30
+    ) {
+        return createAgentKFinalInteraction();
+    }
+
+    if (
+        currentScene === "goryokaku" &&
+        agentKMazeWrongTurns >= 4 &&
+        Math.hypot(playerCenterX - 184, playerCenterY - (LABYRINTH_START.y + 4)) < 30
+    ) {
+        return {
+            id: "agent-k-maze-entry",
+            x: 168,
+            y: LABYRINTH_START.y - 8,
+            width: 32,
+            height: 24,
+            prompt: "Inspect",
+            speaker: "Stone wall",
+            dialogue: ["A section of the wall shifts inward, revealing a narrow stair."],
+            action: "enter-agent-k-hideout",
+            scene: "goryokaku"
+        };
+    }
+
+    if (
+        currentScene === "oirase-gorge" &&
+        worldState.flags["oirase-armor-found"] &&
+        !worldState.flags["agent-k-gorge-meeting"] &&
+        playerCenterX >= 80 && playerCenterX <= 112 &&
+        playerCenterY <= 52 && player.direction === "up"
+    ) {
+        return {
+            id: "agent-k-gorge-passage",
+            x: 88,
+            y: 32,
+            width: 32,
+            height: 24,
+            prompt: "Inspect",
+            speaker: "Stone wall",
+            dialogue: ["A seam behind the chest gives way. A narrow passage opens in the rock."],
+            action: "enter-agent-k-hideout",
+            scene: "oirase-gorge"
+        };
+    }
+
     let nearest;
     let nearestDistance = 30;
 
@@ -3980,7 +4538,7 @@ function getNearbyInteraction() {
         }
     });
 
-    return nearest || getDigSpot() || getFishingSpot();
+    return nearest;
 }
 
 function isInteractionVisible(interaction) {
@@ -4285,6 +4843,7 @@ function update() {
                 player.x = LABYRINTH_START.x;
                 player.y = LABYRINTH_START.y;
                 player.direction = LABYRINTH_START.direction;
+                labyrinthWrongTurnInside = false;
             }
 
             updateCamera();
@@ -4424,6 +4983,8 @@ function update() {
         player.y = newY;
     }
 
+    updateLabyrinthWrongTurn();
+
     if (
         currentScene === "goryokaku" &&
         labyrinthGuardZones.some((zone) => rectanglesOverlap(
@@ -4495,6 +5056,10 @@ if (interactPressed) {
                 });
             }
 
+            if (activeInteraction.consumeItems) {
+                activeInteraction.consumeItems.forEach(removeInventoryItem);
+            }
+
             if (activeInteraction.items) {
                 activeInteraction.items.forEach((item) => {
                     if (!worldState.inventory.includes(item)) {
@@ -4538,15 +5103,30 @@ if (interactPressed) {
                     dialogue: interaction.blockedDialogue,
                     action: null,
                     setsFlag: null,
+                    consumeItems: null,
                     items: null
                 };
             interactionDialogueIndex = 0;
+        } else if (equippedTool && hasInventoryItem(equippedTool)) {
+            if (equippedTool === "shovel" && getDigSpot()) {
+                digAtTarget();
+            } else if (equippedTool === "fishing-rod" && getFishingSpot()) {
+                startFishing();
+            } else {
+                activeInteraction = {
+                    id: "tool-unusable",
+                    speaker: "Taro",
+                    dialogue: [equippedTool === "shovel" ? "I need soil to dig." : "I need to be near water to fish."]
+                };
+                interactionDialogueIndex = 0;
+            }
         }
     }
 
     interactPressed = false;
 }
 
+updateAgentKNagasakiWait();
 updateCamera();
 }
 
@@ -5260,7 +5840,7 @@ function drawGateGraphic(gate) {
 }
 
 function drawGates() {
-    gates.forEach(drawGateGraphic);
+    gates.filter(isInteractionVisible).forEach(drawGateGraphic);
 }
 
 function drawRegionGates() {
@@ -5425,8 +6005,8 @@ function drawRegionScene() {
         waterHighlight: region.waterHighlight || "#6d98a5"
     });
 
+    drawDugTiles();
     if (currentScene === "hakodate") {
-        drawDugTiles();
         drawGoryokaku();
         drawFishermen();
 
@@ -6304,9 +6884,22 @@ function drawRegionScene() {
 const INVENTORY_TABS = ["Weapons", "Armor", "Keys", "Items"];
 let inventoryTab = 0;
 let inventoryScroll = 0;
+let inventorySelection = 0;
+let equippedTool = null;
 const INVENTORY_VISIBLE_ROWS = 7;
 
+function toggleEquippedTool(item) {
+
+    if (item === "shovel" || item === "fishing-rod") {
+        equippedTool = equippedTool === item ? null : item;
+    }
+}
+
 function getInventoryCategory(item) {
+    if (item === "warrior-token") {
+        return -1;
+    }
+
     if (equipmentDefinitions.weapon[item]) {
         return 0;
     }
@@ -6397,9 +6990,15 @@ function drawInventory() {
             ctx.textAlign = "left";
         });
     } else {
-        ctx.fillStyle = "#ffffff";
         items.forEach((item, index) => {
-            ctx.fillText(`- ${getItemName(item)}`, 40, 90 + index * 16);
+            const selected = inventoryScroll + index === inventorySelection;
+            ctx.fillStyle = selected ? "#f0c76b" : "#ffffff";
+            ctx.fillText(`${selected ? ">" : "-"} ${getItemName(item)}`, 40, 90 + index * 16);
+            if (item === equippedTool) {
+                ctx.textAlign = "right";
+                ctx.fillText("Equipped", 272, 90 + index * 16);
+                ctx.textAlign = "left";
+            }
         });
     }
 
@@ -6418,9 +7017,7 @@ function drawInventory() {
     ctx.fillStyle = "#aaaaaa";
     ctx.font = "9px Arial";
     ctx.fillText(
-        maxScroll > 0
-            ? "Left/Right: tab    Up/Down: scroll    I: close"
-            : "Left/Right: switch tab    I or Escape: close",
+        "Left/Right: tab  Up/Down: select  Space: equip",
         40,
         206
     );
@@ -6732,15 +7329,16 @@ function getItemName(item) {
         "dragon-dance-token": "Dragon Dance Token",
         "volcanic-stone-charm": "Volcanic Stone Charm",
         "kenrokuen-lotus": "Kenroku-en Lotus",
-        "hut-key": "Iron Key",
-        "east-key": "East Gate Key",
-        "aomori-key": "Aomori Gate Key",
-        "sakata-key": "Sakata Gate Key",
-        "kanazawa-key": "Kanazawa Gate Key",
-        "busan-key": "Busan Gate Key",
-        "nagasaki-key": "Nagasaki Gate Key",
-        "kagoshima-key": "Kagoshima Gate Key",
-        "tokyo-key": "Tokyo Gate Key"
+        "hut-key": "Cabin Key",
+        "agent-k-hut-key": "Old Brass Key",
+        "east-key": "Key to Hakodate",
+        "aomori-key": "Key to Aomori",
+        "sakata-key": "Key to Sakata",
+        "kanazawa-key": "Key to Kanazawa",
+        "busan-key": "Key to Busan",
+        "nagasaki-key": "Key to Nagasaki",
+        "kagoshima-key": "Key to Kagoshima",
+        "tokyo-key": "Key to Tokyo"
     };
 
     return names[item] || item;
@@ -7252,6 +7850,15 @@ function drawLabyrinth() {
     ctx.fillStyle = "#d6b56c";
     ctx.fillRect(LABYRINTH_EXIT.x + 14, LABYRINTH_EXIT.y + TILE_SIZE + 6, 4, 3);
 
+    if (worldState.flags["agent-k-maze-chamber-open"]) {
+        ctx.fillStyle = "#18191a";
+        ctx.fillRect(168, LABYRINTH_START.y - 8, 32, 24);
+        ctx.fillStyle = "#8b806b";
+        ctx.fillRect(166, LABYRINTH_START.y - 10, 36, 3);
+        ctx.fillStyle = "#d6b56c";
+        ctx.fillRect(168, LABYRINTH_START.y + 14, 32, 2);
+    }
+
     drawDaimyo();
 }
 
@@ -7285,7 +7892,12 @@ function drawDaimyo() {
 function drawDugTiles() {
 
     dugTiles.forEach((key) => {
-        const [column, row] = key.split(",").map(Number);
+        const parts = key.split(":");
+        const scene = parts.length === 2 ? parts[0] : "hakodate";
+        if (scene !== currentScene) {
+            return;
+        }
+        const [column, row] = parts[parts.length - 1].split(",").map(Number);
         const x = column * TILE_SIZE;
         const y = row * TILE_SIZE;
 
@@ -7388,6 +8000,85 @@ function drawSakataSetPieces() {
         [16, 31, 46, 61].forEach((postX) => ctx.fillRect(postX, 154, 3, 16));
         drawYakuzaSprite(32, 174);
     }
+
+    if (worldState.flags["agent-k-sakata-key-found"]) {
+        ctx.fillStyle = "#4a3326";
+        ctx.fillRect(80, 320, 64, 48);
+        ctx.fillStyle = "#8b5e3c";
+        ctx.fillRect(76, 316, 72, 10);
+        ctx.fillStyle = "#6b4b36";
+        ctx.fillRect(104, 344, 16, 24);
+        ctx.fillStyle = "#d6b56c";
+        ctx.fillRect(114, 356, 2, 3);
+    }
+}
+
+function drawAgentKHideout(mine) {
+
+    ctx.fillStyle = mine ? "#211e1a" : "#292725";
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    ctx.fillStyle = mine ? "#39302a" : "#403b34";
+    ctx.fillRect(0, 0, GAME_WIDTH, 24);
+    ctx.fillRect(0, 216, GAME_WIDTH, 24);
+    ctx.fillRect(0, 0, 24, GAME_HEIGHT);
+    ctx.fillRect(296, 0, 24, GAME_HEIGHT);
+    ctx.fillStyle = mine ? "#56483b" : "#65533f";
+    for (let x = 28; x < 296; x += 32) {
+        ctx.fillRect(x, 24, 2, 192);
+    }
+    for (let y = 40; y < 216; y += 32) {
+        ctx.fillStyle = mine ? "#39302a" : "#51483e";
+        ctx.fillRect(24, y, 272, 2);
+    }
+
+    if (mine) {
+        ctx.strokeStyle = "#8a7560";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(112, 36);
+        ctx.lineTo(112, 192);
+        ctx.moveTo(128, 36);
+        ctx.lineTo(128, 192);
+        ctx.stroke();
+        ctx.fillStyle = "#332920";
+        ctx.fillRect(136, 92, 40, 40);
+        ctx.fillStyle = "#7a5940";
+        ctx.fillRect(140, 96, 32, 32);
+        ctx.fillStyle = "#f0c76b";
+        ctx.fillRect(148, 106, 16, 3);
+    } else {
+        ctx.fillStyle = "#5b4634";
+        ctx.fillRect(64, 72, 192, 8);
+        ctx.fillStyle = "#d6b56c";
+        ctx.fillRect(154, 56, 12, 16);
+        ctx.fillStyle = "#e7dfca";
+        ctx.fillRect(157, 59, 6, 10);
+    }
+
+    ctx.fillStyle = "#543a29";
+    ctx.fillRect(128, 208, 64, 8);
+    ctx.fillStyle = "#d6b56c";
+    ctx.fillRect(154, 210, 4, 2);
+}
+
+function drawAgentK(x, y) {
+
+    ctx.fillStyle = "rgba(12, 10, 10, 0.4)";
+    ctx.fillRect(x + 1, y + 20, 15, 3);
+    ctx.fillStyle = "#20202b";
+    ctx.fillRect(x + 1, y + 8, 15, 12);
+    ctx.fillRect(x - 1, y + 10, 4, 8);
+    ctx.fillRect(x + 14, y + 10, 4, 8);
+    ctx.fillStyle = "#8b2635";
+    ctx.fillRect(x + 7, y + 9, 4, 10);
+    ctx.fillStyle = "#c98f6b";
+    ctx.fillRect(x + 4, y + 3, 9, 8);
+    ctx.fillStyle = "#17161c";
+    ctx.fillRect(x + 2, y, 13, 5);
+    ctx.fillRect(x + 4, y + 6, 2, 2);
+    ctx.fillRect(x + 10, y + 6, 2, 2);
+    ctx.fillStyle = "#d6b56c";
+    ctx.fillRect(x + 12, y + 13, 2, 2);
 }
 
 function drawFormerComradeRecord(x, y) {
@@ -8219,6 +8910,7 @@ function drawKenrokuen() {
 
     ctx.fillStyle = "#2b1c1a";
     ctx.fillRect(144, 224, 32, 16);
+    drawDugTiles();
 }
 
 function drawGardenPerson(x, y, tunic, hat) {
@@ -9850,10 +10542,11 @@ function drawDancePerformer(x, y, color, move, isTaro = false, stumble = false) 
 function drawDragonDance() {
 
     const run = danceRun;
-    const round = DRAGON_DANCE_ROUNDS[run.round];
+    const rounds = getDragonDanceRounds(run);
+    const round = rounds[run.round];
     const tick = run.tick || 0;
     const nextBeat = (run.step + 1) * round.beat;
-    const beatPhase = ((tick % round.beat) + round.beat) % round.beat / round.beat;
+    const beatProgress = Math.max(0, Math.min(1, 1 - (nextBeat - tick) / round.beat));
     const requiredHits = Math.ceil(round.notes.length * DANCE_REQUIRED_ACCURACY);
 
     ctx.fillStyle = "#153b50";
@@ -9918,10 +10611,10 @@ function drawDragonDance() {
     ctx.fillStyle = "#f0c76b";
     ctx.font = "bold 11px Georgia";
     ctx.textAlign = "center";
-    ctx.fillText("THE DRAGON KING'S DANCE", 160, 21);
+    ctx.fillText(run.secret ? "OPERATION: PERFECT BEAT" : "THE DRAGON KING'S DANCE", 160, 21);
     ctx.fillStyle = "#ffffff";
     ctx.font = "9px Arial";
-    ctx.fillText(`Round ${run.round + 1}/3: ${round.name}`, 160, 34);
+    ctx.fillText(`Round ${run.round + 1}/${rounds.length}: ${round.name}`, 160, 34);
     ctx.font = "8px Arial";
     ctx.fillText(`Pass: ${requiredHits}/${round.notes.length} correct (80%)`, 160, 45);
     ctx.textAlign = "left";
@@ -9954,15 +10647,19 @@ function drawDragonDance() {
             drawDanceArrow(round.notes[noteIndex], x, 89, 16, isExpected ? "#ffffff" : "#c6d0d2");
         }
 
-        const markerX = 44 + 232 * beatPhase;
-        ctx.fillStyle = "rgba(255,255,255,0.24)";
-        ctx.fillRect(44, 208, 232, 4);
-        ctx.fillStyle = "#f0c76b";
-        ctx.fillRect(markerX - 2, 201, 4, 18);
+        const markerX = 44 + 232 * beatProgress;
+        ctx.fillStyle = "rgba(18, 21, 28, 0.9)";
+        ctx.fillRect(26, 110, 268, 34);
         ctx.fillStyle = "#ffffff";
         ctx.font = "8px Arial";
         ctx.textAlign = "center";
-        ctx.fillText("BEAT", 160, 230);
+        ctx.fillText("PRESS WHEN THE MARKER REACHES GREEN", 160, 120);
+        ctx.fillStyle = "rgba(255,255,255,0.24)";
+        ctx.fillRect(44, 130, 232, 4);
+        ctx.fillStyle = "#69d69b";
+        ctx.fillRect(276 - 232 * DANCE_GOOD_WINDOW / round.beat, 126, 232 * DANCE_GOOD_WINDOW / round.beat, 12);
+        ctx.fillStyle = "#f0c76b";
+        ctx.fillRect(markerX - 2, 123, 4, 18);
     }
 
     ctx.textAlign = "center";
@@ -9977,8 +10674,8 @@ function drawDragonDance() {
         ctx.fillText("The choreographer is watching...", 160, 94);
         ctx.fillStyle = "#ffffff";
         ctx.font = "9px Arial";
-        ctx.fillText("Hit at least 80% of the steps in every round.", 160, 112);
-        ctx.fillText("A wrong or missed step breaks your combo.", 160, 127);
+        ctx.fillText("Press the first arrow when the marker reaches green.", 160, 112);
+        ctx.fillText("Hit 80% each round. The beat gets faster!", 160, 127);
         ctx.fillText("Space or tap any arrow to begin. B leaves.", 160, 148);
     } else if (run.state === "round-clear") {
         ctx.fillStyle = "rgba(18, 21, 28, 0.88)";
@@ -10034,20 +10731,21 @@ function drawDragonDance() {
         ctx.fillStyle = "#ffffff";
         ctx.font = "10px Arial";
         ctx.fillText(`Performance: ${run.rating}`, 160, 102);
-        ctx.fillText(`Accuracy ${Math.round(run.hits / DRAGON_DANCE_ROUNDS.reduce((sum, item) => sum + item.notes.length, 0) * 100)}%`, 160, 118);
+        const total = rounds.reduce((sum, item) => sum + item.notes.length, 0);
+        ctx.fillText(`Accuracy ${Math.round(run.hits / total * 100)}%`, 160, 118);
         ctx.fillText(`Score ${run.score}   Best combo ${run.bestCombo}`, 160, 134);
         ctx.fillStyle = "#d6b56c";
-        ctx.fillText("Received: Dragon Dance Token", 160, 150);
+        ctx.fillText(run.secret ? "The hidden rhythm is complete." : "Received: Dragon Dance Token", 160, 150);
         ctx.fillStyle = "#aaaaaa";
         ctx.font = "9px Arial";
         ctx.fillText("Press Space or B to return", 160, 169);
     } else if (run.feedbackTimer > 0) {
-        ctx.fillStyle = run.feedbackKind === "miss" ? "#ff8b7b" : "#f0c76b";
-        ctx.fillRect(42, 182, 236, 20);
+        ctx.fillStyle = "rgba(18, 21, 28, 0.9)";
+        ctx.fillRect(42, 156, 236, 20);
         ctx.strokeStyle = run.feedbackKind === "miss" ? "#e0554b" : "#d6b56c";
-        ctx.strokeRect(42, 182, 236, 20);
+        ctx.strokeRect(42, 156, 236, 20);
         ctx.fillStyle = run.feedbackKind === "miss" ? "#ffffff" : "#f0c76b";
-        ctx.fillText(run.feedback, 160, 194);
+        ctx.fillText(run.feedback, 160, 169);
     }
 
     ctx.textAlign = "left";
@@ -10058,7 +10756,7 @@ function drawSakurajimaCart() {
     const run = sakurajimaRun;
     const laneX = 160 + (run.laneVisual - 1) * 72;
     const wobble = run.cartWobble > 0 ? Math.sin(run.cartWobble * 1.5) * 4 : 0;
-    const jump = run.jumpFrames > 0 ? Math.sin((50 - run.jumpFrames) / 50 * Math.PI) * 28 : 0;
+    const jump = getSakurajimaJumpHeight(run);
     const duck = run.duckFrames > 0;
     const x = laneX + wobble;
     const y = 204 - jump + (duck ? 8 : 0);
@@ -10121,7 +10819,6 @@ function drawSakurajimaRun() {
         ctx.lineTo(x + 74, 101);
         ctx.fill();
     }
-
     const cloudY = 22 + run.ash * 62;
     ctx.fillStyle = "rgba(48, 45, 43, 0.9)";
     ctx.beginPath();
@@ -10169,11 +10866,12 @@ function drawSakurajimaRun() {
     }
 
     const sectionEvents = SAKURA_RUN_EVENTS.map((event, index) => ({ event, index }))
-        .filter(({ event, index }) => !run.resolved.has(index) &&         event.at - run.elapsed <= SAKURA_APPROACH_FRAMES && event.at - run.elapsed >= -2);
+        .filter(({ event, index }) => !run.resolved.has(index) &&
+            event.at - run.elapsed <= SAKURA_APPROACH_FRAMES && event.at - run.elapsed >= -2);
 
     sectionEvents.forEach(({ event }) => {
         const timeToImpact = event.at - run.elapsed;
-                const depth = Math.max(0.06, Math.min(1, 1 - timeToImpact / SAKURA_APPROACH_FRAMES));
+        const depth = Math.max(0.06, Math.min(1, 1 - timeToImpact / SAKURA_APPROACH_FRAMES));
         const lane = 160 + (event.lane - 1) * (8 + depth * 64);
         const scale = 0.38 + depth * 0.92;
         const halfLane = 7 + depth * 22;
@@ -10221,16 +10919,22 @@ function drawSakurajimaRun() {
                 ctx.fill();
             }
         } else if (event.type === "coin") {
-            ctx.fillStyle = "#8a6a1c";
+            const coinY = y - (event.elevated ? 11 : 6) * scale;
+            ctx.fillStyle = event.elevated ? "#276c83" : "#8a6a1c";
             ctx.beginPath();
-            ctx.arc(lane, y - 6 * scale, 6.5 * scale, 0, Math.PI * 2);
+            ctx.arc(lane, coinY, 6.5 * scale, 0, Math.PI * 2);
             ctx.fill();
-            ctx.fillStyle = "#f5cf55";
+            ctx.fillStyle = event.elevated ? "#73d9ed" : "#f5cf55";
             ctx.beginPath();
-            ctx.arc(lane, y - 6 * scale, 5 * scale, 0, Math.PI * 2);
+            ctx.arc(lane, coinY, 5 * scale, 0, Math.PI * 2);
             ctx.fill();
             ctx.fillStyle = "#fff0a8";
-            ctx.fillRect(lane - 2.5 * scale, y - 9 * scale, 2 * scale, 4 * scale);
+            if (event.elevated) {
+                ctx.fillRect(lane - 1 * scale, coinY - 3 * scale, 2 * scale, 6 * scale);
+                ctx.fillRect(lane - 3 * scale, coinY - 2 * scale, 6 * scale, 2 * scale);
+            } else {
+                ctx.fillRect(lane - 2.5 * scale, coinY - 3 * scale, 2 * scale, 4 * scale);
+            }
         }
     });
 
@@ -10244,8 +10948,8 @@ function drawSakurajimaRun() {
     ctx.fillStyle = "#ffffff";
     ctx.font = "9px Arial";
     ctx.fillText(SAKURA_SECTION_NAMES[section], 15, 19);
-    ctx.fillStyle = "#e0ad5d";
-    ctx.fillText(`Coins ${run.coins % SAKURA_COINS_PER_LIFE}/${SAKURA_COINS_PER_LIFE} = +1 life`, 15, 33);
+    ctx.fillStyle = run.coinFlash > 0 ? "#ffffff" : "#e0ad5d";
+    ctx.fillText(`Coins ${run.coins}/${SAKURA_TOTAL_COINS}`, 15, 33);
 
     for (let heart = 0; heart < SAKURA_MAX_HEARTS; heart++) {
         const x = 120 + heart * 23;
@@ -10285,11 +10989,12 @@ function drawSakurajimaRun() {
         ctx.fillStyle = "#ffffff";
         ctx.font = "8px Arial";
         if (run.state === "intro") {
-            ctx.fillText("The mountain trembles. Rocks tumble down the slope", 160, 111);
-            ctx.fillText("as a cloud of ash rises behind you.", 160, 123);
-            ctx.fillText("Left / Right: lanes   Up: jump   Down: duck", 160, 138);
+            ctx.fillText("Escape the falling rocks and rising ash!", 160, 111);
+            ctx.fillText("Left / Right: lanes   Up: jump   Down: duck", 160, 124);
+            ctx.fillStyle = "#73d9ed";
+            ctx.fillText("Jump to collect blue cross-marked coins.", 160, 137);
             ctx.fillStyle = "#f0c76b";
-            ctx.fillText("Drive through gold coins: 10 earns an extra life!", 160, 150);
+            ctx.fillText(`${SAKURA_COINS_PER_LIFE} coins: +1 life. Collect all for a secret!`, 160, 150);
             ctx.fillStyle = "#d6b56c";
             ctx.fillText("Space or Jump to start. B leaves.", 160, 166);
         } else {
@@ -10323,6 +11028,7 @@ function drawSakurajimaRun() {
     }
 
     if (run.hitFlash > 0 && run.state === "running") {
+        ctx.fillStyle = "rgba(180, 45, 35, 0.18)";
         ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
         ctx.fillStyle = "rgba(113, 44, 37, 0.9)";
         ctx.fillRect(57, 59, 206, 18);
@@ -10581,6 +11287,7 @@ function draw() {
 
     if (currentScene === "tokyo") {
         drawMap();
+        drawDugTiles();
         drawNPC();
         drawSpecialTree();
         drawHut();
@@ -10601,6 +11308,18 @@ function draw() {
         drawTaro();
     } else if (currentScene === "indoor") {
         drawIndoorScene();
+        drawTaro();
+    } else if (currentScene === "agent-k-hideout") {
+        drawAgentKHideout(false);
+        drawTaro();
+        if (
+            activeInteraction?.agentKAppearance ||
+            (activeInteraction?.agentKReveal && interactionDialogueIndex >= 1)
+        ) {
+                    drawAgentK(activeInteraction.x, activeInteraction.y);
+                }
+    } else if (currentScene === "agent-k-mine") {
+        drawAgentKHideout(true);
         drawTaro();
     } else if (currentScene === "kanazawa-castle") {
         drawKanazawaTeaRoom();
@@ -10641,6 +11360,12 @@ function draw() {
             drawFormerComrade(activeInteraction.x, activeInteraction.y);
         }
         drawTaro();
+        if (
+            activeInteraction?.agentKAppearance ||
+            (activeInteraction?.agentKReveal && interactionDialogueIndex >= 1)
+        ) {
+            drawAgentK(activeInteraction.x, activeInteraction.y);
+        }
         ctx.restore();
     }
 
@@ -10746,7 +11471,11 @@ const slotMessage = document.getElementById("slotMessage");
 const slotAccount = document.getElementById("slotAccount");
 const pauseMenu = document.getElementById("pauseMenu");
 const menuButton = document.getElementById("menuButton");
-const pauseObjective = document.getElementById("pauseObjective");
+const objectivesScreen = document.getElementById("objectivesScreen");
+const currentObjective = document.getElementById("currentObjective");
+const completedObjectives = document.getElementById("completedObjectives");
+const noCompletedObjectives = document.getElementById("noCompletedObjectives");
+let objectivesReturnToMenu = false;
 
 let currentUser = null;
 let currentSlot = 1;
@@ -10823,12 +11552,15 @@ function getSaveData() {
         },
         flags: worldState.flags,
         inventory: worldState.inventory,
+        equippedTool,
         puzzles: {
             sluiceStates: [...sluiceStates],
             dugTiles: [...dugTiles],
             fishingCatches,
             bales: warehouse.bales.map((bale) => ({ column: bale.column, row: bale.row })),
-            nagasakiWaterRotations: [...nagasakiWaterRotations]
+            nagasakiWaterRotations: [...nagasakiWaterRotations],
+            agentKMazeWrongTurns,
+            agentKRoomReturnScene
         }
     };
 }
@@ -10948,6 +11680,7 @@ function resetGameState() {
         delete worldState.flags[flag];
     });
     worldState.inventory.length = 0;
+    equippedTool = null;
 
     Object.assign(player, NEW_PLAYER_STATS, {
         x: NEW_GAME_START.x,
@@ -10964,6 +11697,10 @@ function resetGameState() {
     });
     dugTiles.clear();
     fishingCatches = 0;
+    agentKMazeWrongTurns = 0;
+    labyrinthWrongTurnInside = false;
+    agentKRoomReturnScene = null;
+    agentKNagasakiWaitFrames = 0;
     resetWarehousePieces();
 
     gameMode = "explore";
@@ -10978,7 +11715,7 @@ function resetGameState() {
     nagasakiInput = null;
     nagasakiWaterRotations = [0, 2, 1, 1, 2, 1];
     sakurajimaRun = null;
-    sakurajimaInput = null;
+    sakurajimaInput = [];
     finalRestraint = null;
     finalRestraintInput = null;
     guardCatch = null;
@@ -11017,8 +11754,17 @@ function applySave(save) {
             if (typeof item === "string" && !worldState.inventory.includes(item)) {
                 worldState.inventory.push(item);
             }
+            if (["shovel", "fishing-rod"].includes(save.equippedTool) && hasInventoryItem(save.equippedTool)) {
+                equippedTool = save.equippedTool;
+            }
         });
     }
+
+    hakodateFishermen.forEach((fisherman) => {
+        if (worldState.flags[`hakodate-${fisherman.key}-done`]) {
+            removeInventoryItem(fisherman.found);
+        }
+    });
 
     const stats = save.player || {};
 
@@ -11057,11 +11803,23 @@ function applySave(save) {
 
     if (Array.isArray(puzzles.dugTiles)) {
         puzzles.dugTiles.forEach((key) => {
-            if (typeof key === "string" && /^\d+,\d+$/.test(key)) {
+            if (
+                typeof key === "string" &&
+                /^(?:\d+,\d+|[a-z-]+:\d+,\d+)$/.test(key)
+            ) {
                 dugTiles.add(key);
             }
         });
     }
+
+    agentKMazeWrongTurns = Number.isInteger(puzzles.agentKMazeWrongTurns)
+        ? Math.max(0, Math.min(4, puzzles.agentKMazeWrongTurns))
+        : 0;
+    agentKRoomReturnScene = ["goryokaku", "oirase-gorge"].includes(
+        puzzles.agentKRoomReturnScene
+    ) ? puzzles.agentKRoomReturnScene : null;
+    labyrinthWrongTurnInside = false;
+    agentKNagasakiWaitFrames = 0;
 
     if (Number.isInteger(puzzles.fishingCatches)) {
         fishingCatches = Math.max(0, Math.min(2, puzzles.fishingCatches));
@@ -11829,11 +12587,47 @@ function openPauseMenu() {
     }
 
     gamePaused = true;
-    pauseObjective.textContent = `Objective: ${getCurrentObjective()}`;
     pauseMenu.hidden = false;
     syncJoystickKeys(true);
     releaseAllKeys();
 }
+
+function openObjectives() {
+
+    if (!gameStarted) {
+        return;
+    }
+
+    objectivesReturnToMenu = !pauseMenu.hidden;
+    gamePaused = true;
+    pauseMenu.hidden = true;
+    syncJoystickKeys(true);
+    releaseAllKeys();
+    currentObjective.textContent = getCurrentObjective();
+    const completed = getCompletedObjectives();
+    completedObjectives.textContent = "";
+    completed.forEach((text) => {
+        const item = document.createElement("li");
+        item.textContent = text;
+        completedObjectives.appendChild(item);
+    });
+    noCompletedObjectives.hidden = completed.length > 0;
+    objectivesScreen.hidden = false;
+    document.getElementById("closeObjectives").focus();
+}
+
+function closeObjectives() {
+
+    objectivesScreen.hidden = true;
+    if (objectivesReturnToMenu) {
+        pauseMenu.hidden = false;
+        pauseMenu.querySelector('[data-menu="objectives"]').focus();
+    } else {
+        gamePaused = false;
+    }
+}
+
+document.getElementById("closeObjectives").addEventListener("click", closeObjectives);
 
 function closePauseMenu() {
 
@@ -11867,6 +12661,11 @@ pauseMenu.querySelectorAll("[data-menu]").forEach((button) => {
 
         if (choice === "help") {
             RoninSettings.openHelp();
+            return;
+        }
+
+        if (choice === "objectives") {
+            openObjectives();
             return;
         }
 
@@ -11932,9 +12731,17 @@ canvas.addEventListener("pointerdown", (event) => {
         if (tab >= 0 && tab < INVENTORY_TABS.length && (x - 34) % 62 < 58) {
             inventoryTab = tab;
             inventoryScroll = 0;
+            inventorySelection = 0;
         }
     } else if (x > 270 && y >= 78 && y <= 190) {
         inventoryScroll = Math.max(0, inventoryScroll + (y < 134 ? -1 : 1));
+    } else if (x >= 34 && x <= 270 && y >= 78 && y < 190 && inventoryTab === 3) {
+        const items = worldState.inventory.filter((item) => getInventoryCategory(item) === inventoryTab);
+        const index = inventoryScroll + Math.floor((y - 78) / 16);
+        if (index < items.length) {
+            inventorySelection = index;
+            toggleEquippedTool(items[index]);
+        }
     }
 
     event.preventDefault();
@@ -12210,84 +13017,6 @@ document.getElementById("endingNewGamePlus").addEventListener("click", () => {
     }
 });
 
-// ========================================
-// OBJECTIVE BANNER
-// ========================================
-
-const OBJECTIVE_BANNER_MS = 6000;
-let objectiveBannerText = "";
-let objectiveBannerScene = null;
-let objectiveBannerUntil = 0;
-let objectiveBannerCheckedAt = 0;
-
-function wrapCanvasText(text, maxWidth) {
-
-    const lines = [];
-    let line = "";
-
-    text.split(" ").forEach((word) => {
-        const trial = line ? `${line} ${word}` : word;
-
-        if (line && ctx.measureText(trial).width > maxWidth) {
-            lines.push(line);
-            line = word;
-        } else {
-            line = trial;
-        }
-    });
-
-    if (line) {
-        lines.push(line);
-    }
-
-    return lines;
-}
-
-function drawObjectiveBanner(now) {
-
-    if (!RoninSettings.get().showObjective || gameMode !== "explore" ||
-        journalOpen || inventoryOpen || activeInteraction || pickupAnimation) {
-        return;
-    }
-
-    if (now - objectiveBannerCheckedAt > 500) {
-        objectiveBannerCheckedAt = now;
-
-        const text = getCurrentObjective();
-
-        if (text !== objectiveBannerText || currentScene !== objectiveBannerScene) {
-            objectiveBannerText = text;
-            objectiveBannerScene = currentScene;
-            objectiveBannerUntil = now + OBJECTIVE_BANNER_MS;
-        }
-    }
-
-    const remaining = objectiveBannerUntil - now;
-
-    if (remaining <= 0) {
-        return;
-    }
-
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, remaining / 800);
-    ctx.font = "8px Georgia, serif";
-    ctx.textAlign = "left";
-
-    const lines = wrapCanvasText(`Objective: ${objectiveBannerText}`, 260).slice(0, 3);
-    const height = lines.length * 10 + 6;
-
-    ctx.fillStyle = "rgba(23, 23, 23, 0.82)";
-    ctx.fillRect(8, 6, 272, height);
-    ctx.strokeStyle = "#d6b56c";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(8.5, 6.5, 271, height - 1);
-    ctx.fillStyle = "#f0e6c8";
-    lines.forEach((line, index) => {
-        ctx.fillText(line, 13, 17 + index * 10);
-    });
-    ctx.restore();
-}
-
 function observeAudio() {
 
     RoninAudio.observe({
@@ -12341,8 +13070,6 @@ function gameLoop(now) {
 
         draw();
         drawDebugOverlay(now);
-        drawObjectiveBanner(now);
-
         if (now - lastAutosave > 5000) {
             saveGame();
             lastAutosave = now;

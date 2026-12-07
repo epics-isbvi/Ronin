@@ -50,6 +50,7 @@
             const game = frame.contentWindow;
             const run = (code) => game.eval(code);
 
+            run(`RoninAudio.setVolumes({ music: 0, sfx: 0, muted: true })`);
             check("page loaded without startup errors", game.roninErrors.length === 0, game.roninErrors.join(" | "));
             check("login screen is visible", !game.document.getElementById("loginScreen").hidden);
             check("login form has handlers", typeof run("submitLogin") === "function");
@@ -60,6 +61,18 @@
             check("login screen hidden after start", game.document.getElementById("loginScreen").hidden);
 
             check("objective is produced", typeof run("getCurrentObjective()") === "string" && run("getCurrentObjective()").length > 10);
+            const keyNames = run(`[
+                ["hut-key", "Cabin Key"], ["east-key", "Key to Hakodate"],
+                ["aomori-key", "Key to Aomori"], ["sakata-key", "Key to Sakata"],
+                ["kanazawa-key", "Key to Kanazawa"], ["busan-key", "Key to Busan"],
+                ["nagasaki-key", "Key to Nagasaki"], ["kagoshima-key", "Key to Kagoshima"],
+                ["tokyo-key", "Key to Tokyo"]
+            ].map(([id, name]) => ({ id, name, actual: getItemName(id) }))`);
+            keyNames.forEach((key) => check(`${key.id} displays ${key.name}`, key.actual === key.name, key.actual));
+            check("warrior token is hidden from every inventory category",
+                run(`getInventoryCategory("warrior-token")`) === -1);
+            check("ordinary items still appear in inventory",
+                run(`getInventoryCategory("straight-branch")`) === 3);
 
             const scenes = run(`[...new Set([
                 "tokyo", "indoor", "goryokaku", "warehouse", "yakuza-room", "kanazawa-castle",
@@ -154,12 +167,178 @@
             })()`);
             encounterChecks.forEach((result) => check(result.name, result.passed));
 
+            const deliveryChecks = run(`(() => {
+                const flags = { ...worldState.flags };
+                const inventory = [...worldState.inventory];
+                const scene = currentScene;
+                const interaction = activeInteraction;
+                const dialogueIndex = interactionDialogueIndex;
+                const pickup = pickupAnimation;
+                const results = [];
+
+                try {
+                    currentScene = "hakodate";
+                    for (const fisherman of hakodateFishermen) {
+                        const found = "hakodate-" + fisherman.key + "-found";
+                        const done = "hakodate-" + fisherman.key + "-done";
+                        delete worldState.flags[done];
+                        worldState.flags[found] = true;
+                        worldState.inventory.length = 0;
+                        worldState.inventory.push(fisherman.found, "shovel");
+                        pickupAnimation = null;
+                        activeInteraction = fishermanInteractions.find((entry) => entry.id === fisherman.id + "-thanks");
+                        interactionDialogueIndex = 0;
+                        const available = isInteractionAvailable(activeInteraction);
+                        interactPressed = true;
+                        update();
+                        results.push({
+                            name: fisherman.key + " delivery removes the item and grants its reward",
+                            passed: available && !worldState.inventory.includes(fisherman.found) &&
+                                worldState.inventory.includes(fisherman.gear) &&
+                                worldState.inventory.includes("shovel") && worldState.flags[done] === true
+                        });
+                    }
+
+                    const saved = JSON.parse(JSON.stringify(getSaveData()));
+                    saved.flags = {};
+                    saved.inventory = hakodateFishermen.map((fisherman) => fisherman.found);
+                    saved.flags["hakodate-rod-done"] = true;
+                    saved.flags["hakodate-line-found"] = true;
+                    Object.keys(worldState.flags).forEach((flag) => delete worldState.flags[flag]);
+                    worldState.inventory.length = 0;
+                    applySave(saved);
+                    results.push({
+                        name: "old saves remove delivered items but keep unfinished quest items",
+                        passed: !worldState.inventory.includes("straight-branch") &&
+                            worldState.inventory.includes("silk-spool") &&
+                            worldState.inventory.includes("whetstone")
+                    });
+                } finally {
+                    Object.keys(worldState.flags).forEach((flag) => delete worldState.flags[flag]);
+                    Object.assign(worldState.flags, flags);
+                    worldState.inventory.length = 0;
+                    worldState.inventory.push(...inventory);
+                    currentScene = scene;
+                    activeInteraction = interaction;
+                    interactionDialogueIndex = dialogueIndex;
+                    pickupAnimation = pickup;
+                    interactPressed = false;
+                }
+
+                return results;
+            })()`);
+            deliveryChecks.forEach((result) => check(result.name, result.passed));
+
+            const bossChecks = run(`(() => {
+                const oldCombat = bossCombat;
+                const oldMode = gameMode;
+                const oldInput = bossInput;
+                const oldResultInput = bossResultInput;
+                const oldFlee = bossFleeRequested;
+                const oldHealth = player.health;
+                const oldArmor = player.armorLevel;
+                const controlsWereHidden = document.getElementById("combatControls").hidden;
+
+                try {
+                    bossFleeRequested = false;
+                    bossInput = null;
+                    player.armorLevel = 0;
+                    startBossFight("kanazawaDaimyo");
+                    const measure = (action) => {
+                        bossCombat.playerHealth = player.maxHealth;
+                        player.health = player.maxHealth;
+                        gameMode = "boss";
+                        action();
+                        return player.maxHealth - bossCombat.playerHealth;
+                    };
+                    const strike = measure(() => {
+                        bossCombat.attack = { attack: "left", feint: false };
+                        bossCombat.response = null;
+                        resolveBossDefense();
+                    });
+                    const feint = measure(() => {
+                        bossCombat.attack = { attack: "right", feint: true };
+                        bossCombat.response = "block";
+                        resolveBossDefense();
+                    });
+                    const early = measure(() => {
+                        bossCombat.state = "tell";
+                        attackBoss();
+                    });
+                    return { strike, feint, early };
+                } finally {
+                    bossCombat = oldCombat;
+                    gameMode = oldMode;
+                    bossInput = oldInput;
+                    bossResultInput = oldResultInput;
+                    bossFleeRequested = oldFlee;
+                    player.health = oldHealth;
+                    player.armorLevel = oldArmor;
+                    setCombatControlsVisible(!controlsWereHidden);
+                }
+            })()`);
+            check("Kanazawa's strikes deal 6 damage", bossChecks.strike === 6);
+            check("Kanazawa's feint counters deal 5 damage", bossChecks.feint === 5);
+            check("Kanazawa's early-attack counters deal 7 damage", bossChecks.early === 7);
+
             let menuProblem = "";
 
             try {
+                game.dispatchEvent(new game.KeyboardEvent("keydown", { key: "o", bubbles: true }));
+                check("O opens objectives and pauses the game",
+                    !game.document.getElementById("objectivesScreen").hidden && run("gamePaused"));
+                check("objectives page shows the current objective",
+                    game.document.getElementById("currentObjective").textContent === run("getCurrentObjective()"));
+                game.dispatchEvent(new game.KeyboardEvent("keydown", { key: "o", bubbles: true }));
+                check("O closes objectives and resumes the game",
+                    game.document.getElementById("objectivesScreen").hidden && !run("gamePaused"));
+
                 run(`openPauseMenu()`);
-                check("pause menu shows the objective", game.document.getElementById("pauseObjective").textContent.startsWith("Objective:"));
+                check("pause menu does not display objective hints",
+                    !game.document.getElementById("pauseObjective"));
+                game.document.querySelector('[data-menu="objectives"]').click();
+                check("pause menu opens objectives", !game.document.getElementById("objectivesScreen").hidden);
+                game.document.getElementById("closeObjectives").click();
+                check("closing objectives returns to the pause menu",
+                    !game.document.getElementById("pauseMenu").hidden && run("gamePaused"));
                 run(`closePauseMenu()`);
+
+                const historyChecks = run(`(() => {
+                    const flags = { ...worldState.flags };
+                    const inventory = [...worldState.inventory];
+                    try {
+                        Object.keys(worldState.flags).forEach((flag) => delete worldState.flags[flag]);
+                        worldState.inventory.length = 0;
+                        const empty = getCompletedObjectives().length === 0;
+                        worldState.flags["traveler-spoken"] = true;
+                        worldState.flags["inari-daimyo-defeated"] = true;
+                        worldState.inventory.push("sakata-key");
+                        const saved = JSON.parse(JSON.stringify(getSaveData()));
+                        const history = getCompletedObjectives();
+                        const correct = history.length === 3 &&
+                            history.includes("Speak with the Old Traveler in Tokyo.") &&
+                            history.includes("Defeat the Lady Daimyo in Aomori.") &&
+                            history.includes("Receive the key to Sakata.");
+                        Object.keys(worldState.flags).forEach((flag) => delete worldState.flags[flag]);
+                        worldState.inventory.length = 0;
+                        applySave(saved);
+                        openObjectives();
+                        const rendered = gamePaused &&
+                            document.querySelectorAll("#completedObjectives li").length === history.length &&
+                            document.getElementById("noCompletedObjectives").hidden;
+                        closeObjectives();
+                        return { empty, correct, rendered, restored: JSON.stringify(getCompletedObjectives()) === JSON.stringify(history) };
+                    } finally {
+                        Object.keys(worldState.flags).forEach((flag) => delete worldState.flags[flag]);
+                        Object.assign(worldState.flags, flags);
+                        worldState.inventory.length = 0;
+                        worldState.inventory.push(...inventory);
+                    }
+                })()`);
+                check("new game has no completed objectives", historyChecks.empty);
+                check("completed objectives reflect flags and keys", historyChecks.correct);
+                check("completed objectives appear on the page", historyChecks.rendered);
+                check("completed objectives survive save data round trip", historyChecks.restored);
             } catch (error) {
                 menuProblem = error.message;
             }
@@ -168,6 +347,674 @@
 
             const saved = run(`getSaveData()`);
             check("save data is versioned", saved.version === 1 && typeof saved.playSeconds === "number");
+
+            const tokyoReturnChecks = run(`(() => {
+                const oldScene = currentScene;
+                const oldPlayer = { ...player };
+                const oldFlags = { ...worldState.flags };
+                const oldInventory = [...worldState.inventory];
+                const oldInteraction = activeInteraction;
+                const oldIndex = interactionDialogueIndex;
+                const oldPressed = interactPressed;
+                try {
+                    currentScene = "tokyo";
+                    player.x = 32; player.y = 108;
+                    activeInteraction = null;
+                    delete worldState.flags["returned-to-tokyo"];
+                    const gate = gates.find((entry) => entry.id === "tokyo-return-gate");
+                    const hiddenBeforeReturn = !isInteractionVisible(gate) &&
+                        getNearbyInteraction()?.id !== gate.id;
+
+                    runInteractionAction("return-to-tokyo-story");
+                    const arrivedAtWest = worldState.flags["returned-to-tokyo"] &&
+                        player.x === TOKYO_WEST_ARRIVAL.x && canMoveTo(player.x, player.y) &&
+                        getNearbyInteraction()?.id === gate.id;
+                    interactPressed = true;
+                    update();
+                    const opened = activeInteraction?.id === gate.id;
+                    interactPressed = true;
+                    update();
+                    const reachedKagoshima = currentScene === "kagoshima" &&
+                        player.x === REGION_RETURN_ARRIVAL.x && canMoveTo(player.x, player.y);
+                    worldState.inventory.push("tokyo-key");
+                    const forward = getNearbyInteraction();
+                    const canReturn = forward?.id === "kagoshima-forward-gate" &&
+                        isInteractionAvailable(forward);
+                    runInteractionAction(forward.action);
+                    const roundTrip = currentScene === "tokyo" &&
+                        player.x === TOKYO_WEST_ARRIVAL.x &&
+                        worldState.flags["returned-to-tokyo"];
+                    player.x = 264; player.y = 108;
+                    const eastStillHakodate = getNearbyInteraction()?.id === "east-gate";
+                    return { hiddenBeforeReturn, arrivedAtWest, opened, reachedKagoshima, canReturn, roundTrip, eastStillHakodate };
+                } finally {
+                    currentScene = oldScene;
+                    Object.assign(player, oldPlayer);
+                    Object.keys(worldState.flags).forEach((key) => delete worldState.flags[key]);
+                    Object.assign(worldState.flags, oldFlags);
+                    worldState.inventory.length = 0;
+                    worldState.inventory.push(...oldInventory);
+                    activeInteraction = oldInteraction;
+                    interactionDialogueIndex = oldIndex;
+                    interactPressed = oldPressed;
+                    updateCamera();
+                }
+            })()`);
+            check("Tokyo west gate appears only after returning from Kagoshima",
+                tokyoReturnChecks.hiddenBeforeReturn && tokyoReturnChecks.arrivedAtWest);
+            check("Tokyo west gate makes a round trip to Kagoshima",
+                tokyoReturnChecks.opened && tokyoReturnChecks.reachedKagoshima &&
+                tokyoReturnChecks.canReturn && tokyoReturnChecks.roundTrip);
+            check("Tokyo east gate still leads to Hakodate", tokyoReturnChecks.eastStillHakodate);
+
+            const pondChecks = run(`(() => {
+                const flags = { ...worldState.flags };
+                const inventory = [...worldState.inventory];
+                const oldScene = currentScene;
+                const oldPosition = { x: player.x, y: player.y };
+                const oldMode = gameMode;
+                const oldFishing = fishing;
+                const oldInput = fishingInput;
+                const oldInteraction = activeInteraction;
+                const oldIndex = interactionDialogueIndex;
+                const oldCatches = fishingCatches;
+                const oldTool = equippedTool;
+                try {
+                    for (const key of ["agent-k-pond-note", "agent-k-pond-cast-one", "agent-k-pond-cast-two"]) delete worldState.flags[key];
+                    worldState.inventory.length = 0;
+                    currentScene = "tokyo";
+                    player.x = 142;
+                    player.y = 152;
+                    const noRod = !getFishingSpot();
+                    worldState.inventory.push("fishing-rod");
+                    const rodWorks = canMoveTo(player.x, player.y) &&
+                        getFishingSpot() && getNearbyInteraction()?.id !== "fishing-spot";
+                    toggleEquippedTool("fishing-rod");
+                    interactPressed = true;
+                    update();
+                    const equippedCast = gameMode === "fishing";
+                    for (let count = 0; count < 3; count++) {
+                        fishingInput = "action";
+                        updateFishing();
+                        fishing.state = "bite";
+                        fishingInput = "action";
+                        updateFishing();
+                        if (count < 2) {
+                            fishing.timer = 0;
+                            updateFishing();
+                        }
+                    }
+                    const caught = fishing.foundNote && fishingCatches === oldCatches;
+                    fishing.timer = 0;
+                    updateFishing();
+                    const note = activeInteraction?.id === "agent-k-pond-note" && !worldState.flags["agent-k-pond-note"];
+                    interactionDialogueIndex = activeInteraction.dialogue.length - 1;
+                    interactPressed = true;
+                    update();
+                    const complete = worldState.flags["agent-k-pond-note"] && getFishingSpot();
+                    const persisted = getSaveData().flags["agent-k-pond-note"] === true;
+                    return { noRod, rodWorks, equippedCast, caught, note, complete, persisted };
+                } finally {
+                    Object.keys(worldState.flags).forEach((key) => delete worldState.flags[key]);
+                    Object.assign(worldState.flags, flags);
+                    worldState.inventory.length = 0;
+                    worldState.inventory.push(...inventory);
+                    currentScene = oldScene;
+                    Object.assign(player, oldPosition);
+                    gameMode = oldMode;
+                    fishing = oldFishing;
+                    fishingInput = oldInput;
+                    activeInteraction = oldInteraction;
+                    interactionDialogueIndex = oldIndex;
+                    fishingCatches = oldCatches;
+                    equippedTool = oldTool;
+                    interactPressed = false;
+                }
+            })()`);
+            check("equipped rod fishes without a location prompt", pondChecks.noRod && pondChecks.rodWorks && pondChecks.equippedCast);
+            check("third Tokyo cast yields a note without affecting Hakodate catches", pondChecks.caught && pondChecks.note);
+            check("completed pond note is saved and not repeated", pondChecks.complete && pondChecks.persisted);
+
+            const agentKChecks = run(`(() => {
+                const saved = {
+                    flags: { ...worldState.flags },
+                    inventory: [...worldState.inventory],
+                    scene: currentScene,
+                    player: { ...player },
+                    interaction: activeInteraction,
+                    interactionIndex: interactionDialogueIndex,
+                    gameMode,
+                    danceRun,
+                    danceInput,
+                    sakurajimaRun,
+                    sakurajimaInput,
+                    pickupAnimation,
+                    guardCatch,
+                    dugTiles: [...dugTiles],
+                    mazeTurns: agentKMazeWrongTurns,
+                    mazeInside: labyrinthWrongTurnInside,
+                    roomReturn: agentKRoomReturnScene,
+                    nagasakiWait: agentKNagasakiWaitFrames,
+                    fishingCatches,
+                    interactPressed
+                };
+                const result = {};
+                const clearFlags = (names) => names.forEach((name) => delete worldState.flags[name]);
+
+                try {
+                    Object.keys(worldState.flags).forEach((name) => delete worldState.flags[name]);
+                    worldState.inventory.length = 0;
+                    Object.keys(keys).forEach((key) => { keys[key] = false; });
+                    activeInteraction = null;
+                    pickupAnimation = null;
+
+                    currentScene = "goryokaku";
+                    const wrongArm = labyrinthGuardZones[0];
+                    player.x = wrongArm.x + 2;
+                    player.y = wrongArm.y + 2;
+                    agentKMazeWrongTurns = 0;
+                    labyrinthWrongTurnInside = false;
+                    updateLabyrinthWrongTurn();
+                    const countedActualWrongArm = agentKMazeWrongTurns === 1;
+                    player.y = wrongArm.y - 120;
+                    labyrinthWrongTurnInside = false;
+                    updateLabyrinthWrongTurn();
+                    const resetAfterCorrectPath = agentKMazeWrongTurns === 0;
+                    for (let attempt = 0; attempt < 4; attempt++) {
+                        player.x = wrongArm.x + 2;
+                        player.y = wrongArm.y + 2;
+                        labyrinthWrongTurnInside = false;
+                        updateLabyrinthWrongTurn();
+                        labyrinthWrongTurnInside = false;
+                    }
+                    player.x = LABYRINTH_START.x;
+                    player.y = LABYRINTH_START.y;
+                    const mazeDoor = getNearbyInteraction();
+                    result.maze = countedActualWrongArm && resetAfterCorrectPath &&
+                        worldState.flags["agent-k-maze-chamber-open"] &&
+                        mazeDoor?.id === "agent-k-maze-entry";
+                    runInteractionAction(mazeDoor.action);
+                    player.x = 148;
+                    player.y = 124;
+                    const mazeCache = getNearbyInteraction();
+                    result.mazeLetter = currentScene === "agent-k-hideout" &&
+                        mazeCache?.id === "agent-k-maze-cache" &&
+                        mazeCache.dialogue.some((line) => line.includes("Taro"));
+
+                    clearFlags(["agent-k-maze-chamber-open", "agent-k-maze-letter-found"]);
+                    agentKRoomReturnScene = null;
+                    currentScene = "oirase-gorge";
+                    worldState.flags["oirase-armor-found"] = true;
+                    player.x = 84;
+                    player.y = 22;
+                    player.direction = "up";
+                    const gorgePassage = getNearbyInteraction();
+                    runInteractionAction(gorgePassage.action);
+                    player.x = 196;
+                    player.y = 94;
+                    const gorgeMeeting = getNearbyInteraction();
+                    result.gorge = gorgePassage?.id === "agent-k-gorge-passage" &&
+                        gorgeMeeting?.id === "agent-k-gorge-meeting" &&
+                        gorgeMeeting.agentKAppearance &&
+                        !worldState.flags["agent-k-maze-letter-found"];
+
+                    currentScene = "sakata";
+                    worldState.inventory.length = 0;
+                    clearFlags([
+                        "agent-k-sakata-sequence-1", "agent-k-sakata-sequence-2",
+                        "agent-k-sakata-sequence-3", "agent-k-sakata-key-found",
+                        "agent-k-sakata-letter-found"
+                    ]);
+                    advanceAgentKSakataSequence(1);
+                    advanceAgentKSakataSequence(2);
+                    const wrongOrderReset = !worldState.flags["agent-k-sakata-sequence-1"];
+                    [1, 4, 2, 1].forEach(advanceAgentKSakataSequence);
+                    player.x = 112;
+                    player.y = 352;
+                    const hut = getNearbyInteraction();
+                    result.sakata = wrongOrderReset &&
+                        worldState.inventory.includes("agent-k-hut-key") &&
+                        hut?.id === "agent-k-sakata-hut";
+
+                    currentScene = "kenrokuen";
+                    worldState.inventory.length = 0;
+                    worldState.inventory.push("shovel");
+                    player.x = 36;
+                    player.y = 32;
+                    player.direction = "down";
+                    const gardenSpot = getDigSpot();
+                    runInteractionAction("dig");
+                    result.garden = canMoveTo(36, 32) &&
+                        gardenSpot?.scene === "kenrokuen" &&
+                        activeInteraction?.id === "agent-k-garden-note";
+
+                    activeInteraction = null;
+                    pickupAnimation = null;
+                    currentScene = "busan";
+                    player.x = 600;
+                    player.y = 176;
+                    const danceEntrance = getNearbyInteraction();
+                    startDragonDance(true);
+                    const chartCount = getDragonDanceRounds().length;
+                    for (let round = 0; round < AGENT_K_DANCE_ROUNDS.length; round++) {
+                        danceRun.round = round;
+                        danceRun.roundHits = Math.ceil(AGENT_K_DANCE_ROUNDS[round].notes.length * DANCE_REQUIRED_ACCURACY);
+                        settleDragonDanceRound();
+                        if (round + 1 < AGENT_K_DANCE_ROUNDS.length) beginDragonDanceRound(round + 1);
+                    }
+                    finishDragonDance();
+                    const hiddenSongSucceeded = danceRun.secretWon &&
+                        !worldState.flags["dragon-dance-completed"];
+                    leaveDragonDance();
+                    result.busan = danceEntrance?.id === "agent-k-busan-song" &&
+                        chartCount === 3 && hiddenSongSucceeded &&
+                        activeInteraction?.id === "agent-k-busan-meeting";
+
+                    activeInteraction = null;
+                    pickupAnimation = null;
+                    clearFlags(["agent-k-nagasaki-meeting"]);
+                    worldState.inventory.length = 0;
+                    currentScene = "nagasaki";
+                    player.x = 364;
+                    player.y = 78;
+                    player.moving = false;
+                    agentKNagasakiWaitFrames = 0;
+                    updateAgentKNagasakiWait();
+                    const keyGate = agentKNagasakiWaitFrames === 0 && !activeInteraction;
+                    worldState.inventory.push("kagoshima-key");
+                    agentKNagasakiWaitFrames = 599;
+                    updateAgentKNagasakiWait();
+                    result.nagasaki = keyGate &&
+                        activeInteraction?.id === "agent-k-nagasaki-meeting";
+
+                    activeInteraction = null;
+                    currentScene = "kagoshima";
+                    startSakurajimaRun();
+                    sakurajimaRun.coins = SAKURA_TOTAL_COINS;
+                    sakurajimaRun.collectedCoins = new Set(SAKURA_COIN_INDEXES);
+                    finishSakurajimaRun(true);
+                    const earnedCache = sakurajimaRun.secretReward;
+                    pickupAnimation = null;
+                    leaveSakurajimaRun();
+                    player.x = 144;
+                    player.y = 124;
+                    const mineCache = getNearbyInteraction();
+                    result.kagoshima = earnedCache &&
+                        currentScene === "agent-k-mine" &&
+                        mineCache?.id === "agent-k-mine-cache";
+
+                    activeInteraction = null;
+                    clearFlags(getAgentKEvidenceFlags().concat(["agent-k-final-met"]));
+                    currentScene = "tokyo";
+                    worldState.flags["final-duel-won"] = true;
+                    worldState.flags["returned-to-tokyo"] = true;
+                    player.x = npc.x;
+                    player.y = npc.y;
+                    const finalReveal = getNearbyInteraction();
+                    const noPriorEvidenceClaim = finalReveal?.dialogue.some((line) =>
+                        line.includes("You didn't need to find any")
+                    );
+                    activeInteraction = finalReveal;
+                    interactionDialogueIndex = finalReveal.dialogue.length - 1;
+                    interactPressed = true;
+                    update();
+                    const savedPassword = getJournalEntriesForLand("tokyo-return")
+                        .some((entry) => entry.text.includes("TARO WAS RIGHT"));
+                    result.final = finalReveal?.id === "agent-k-final-reveal" &&
+                        finalReveal.dialogue.includes("Remember this carefully: TARO WAS RIGHT") &&
+                        noPriorEvidenceClaim &&
+                        worldState.flags["agent-k-final-met"] &&
+                        savedPassword &&
+                        getNearbyInteraction()?.id !== "agent-k-final-reveal";
+
+                    const roundTrip = JSON.parse(JSON.stringify(getSaveData()));
+                    clearFlags(["agent-k-final-met"]);
+                    applySave(roundTrip);
+                    result.saved = worldState.flags["agent-k-final-met"] === true;
+                    return result;
+                } catch (error) {
+                    return { ...result, error: error.message };
+                } finally {
+                    Object.keys(worldState.flags).forEach((name) => delete worldState.flags[name]);
+                    Object.assign(worldState.flags, saved.flags);
+                    worldState.inventory.length = 0;
+                    worldState.inventory.push(...saved.inventory);
+                    currentScene = saved.scene;
+                    Object.assign(player, saved.player);
+                    activeInteraction = saved.interaction;
+                    interactionDialogueIndex = saved.interactionIndex;
+                    gameMode = saved.gameMode;
+                    danceRun = saved.danceRun;
+                    danceInput = saved.danceInput;
+                    sakurajimaRun = saved.sakurajimaRun;
+                    sakurajimaInput = saved.sakurajimaInput;
+                    pickupAnimation = saved.pickupAnimation;
+                    guardCatch = saved.guardCatch;
+                    dugTiles.clear();
+                    saved.dugTiles.forEach((tile) => dugTiles.add(tile));
+                    agentKMazeWrongTurns = saved.mazeTurns;
+                    labyrinthWrongTurnInside = saved.mazeInside;
+                    agentKRoomReturnScene = saved.roomReturn;
+                    agentKNagasakiWaitFrames = saved.nagasakiWait;
+                    fishingCatches = saved.fishingCatches;
+                    interactPressed = saved.interactPressed;
+                    setDanceControlsVisible(gameMode === "dragon-dance");
+                    setSakurajimaControlsVisible(gameMode === "sakurajima-run");
+                    updateCamera();
+                }
+            })()`);
+            check("maze wrong-turn sequence opens an independent letter chamber", agentKChecks.maze && agentKChecks.mazeLetter, agentKChecks.error);
+            check("Oirase passage reveals Agent K without requiring another secret", agentKChecks.gorge, agentKChecks.error);
+            check("Sakata door order resets on error and opens the key hut", agentKChecks.sakata, JSON.stringify(agentKChecks));
+            check("Kenroku-en shovel spot reveals a repeatable hidden note", agentKChecks.garden, agentKChecks.error);
+            check("Busan secret rhythm challenge is separate and rewards a meeting", agentKChecks.busan, JSON.stringify(agentKChecks));
+            check("Nagasaki meeting requires the Kagoshima key and ten seconds", agentKChecks.nagasaki, agentKChecks.error);
+            check("collecting all cart coins leads to the evidence cache", agentKChecks.kagoshima, agentKChecks.error);
+            check("Tokyo finale works with zero caches and preserves ordinary NPC talk", agentKChecks.final, agentKChecks.error);
+            check("Tokyo password discovery persists in the save", agentKChecks.saved, agentKChecks.error);
+
+            const gameplayChecks = run(`(() => {
+                const saved = {
+                    scene: currentScene, player: { ...player }, mode: gameMode,
+                    interaction: activeInteraction, tool: equippedTool,
+                    inventory: [...worldState.inventory], flags: { ...worldState.flags },
+                    dug: [...dugTiles], danceRun, danceInput, sakurajimaRun, sakurajimaInput,
+                    pressed: interactPressed
+                };
+                try {
+                    worldState.inventory.length = 0;
+                    worldState.inventory.push("shovel", "fishing-rod");
+                    currentScene = "kenrokuen";
+                    player.x = 36; player.y = 32; player.direction = "down";
+                    activeInteraction = null;
+                    delete worldState.flags["agent-k-garden-note-found"];
+                    toggleEquippedTool("shovel");
+                    const hiddenDig = getNearbyInteraction()?.id !== "dig-spot" && getDigSpot();
+                    interactPressed = true;
+                    update();
+                    const dug = activeInteraction?.id === "agent-k-garden-note";
+                    const persistedTool = getSaveData().equippedTool === "shovel";
+                    activeInteraction = null;
+                    toggleEquippedTool("shovel");
+                    const unequipped = equippedTool === null;
+                    player.x = 148; player.y = 90; player.direction = "down";
+                    const gardenWater = !!getFishingSpot() && !getDigTarget();
+
+                    currentScene = "oirase-gorge";
+                    worldState.flags["oirase-armor-found"] = true;
+                    delete worldState.flags["agent-k-gorge-meeting"];
+                    player.x = 84; player.y = 44; player.direction = "up";
+                    const notInFront = getNearbyInteraction()?.id !== "agent-k-gorge-passage";
+                    player.y = 22;
+                    const behind = canMoveTo(player.x, player.y) && getNearbyInteraction()?.id === "agent-k-gorge-passage";
+                    player.direction = "down";
+                    const facesWall = getNearbyInteraction()?.id !== "agent-k-gorge-passage";
+
+                    startDragonDance();
+                    beginDragonDanceRound(0);
+                    danceRun.tick = DRAGON_DANCE_ROUNDS[0].beat;
+                    resolveDragonDanceInput(DRAGON_DANCE_ROUNDS[0].notes[0]);
+                    const beatHit = danceRun.roundHits === 1;
+                    danceRun.tick = 2 * DRAGON_DANCE_ROUNDS[0].beat - DANCE_GOOD_WINDOW - 1;
+                    resolveDragonDanceInput(DRAGON_DANCE_ROUNDS[0].notes[1]);
+                    const earlyMiss = danceRun.roundHits === 1 && danceRun.misses === 1;
+                    const danceRamp = DRAGON_DANCE_ROUNDS.every((round, index, rounds) =>
+                        index === 0 || round.beat < rounds[index - 1].beat);
+
+                    const hazards = SAKURA_RUN_EVENTS.filter((event) => event.type !== "coin");
+                    const counts = [0, 0, 0];
+                    hazards.forEach((event) => counts[Math.min(2, Math.floor(event.at / SAKURA_SECTION_LENGTH))]++);
+                    const ramp = counts[0] < counts[1] && counts[1] < counts[2];
+                    startSakurajimaRun();
+                    sakurajimaRun.state = "running";
+                    for (let tick = 0; tick < SAKURA_RUN_DURATION && sakurajimaRun.state === "running"; tick++) updateSakurajimaRun();
+                    const idleLoses = sakurajimaRun.state === "failed";
+                    return { hiddenDig: !!hiddenDig, dug, persistedTool, unequipped, gardenWater, notInFront, behind, facesWall, beatHit, earlyMiss, danceRamp, ramp, idleLoses, counts };
+                } finally {
+                    currentScene = saved.scene; Object.assign(player, saved.player); gameMode = saved.mode;
+                    activeInteraction = saved.interaction; equippedTool = saved.tool;
+                    worldState.inventory.length = 0; worldState.inventory.push(...saved.inventory);
+                    Object.keys(worldState.flags).forEach((key) => delete worldState.flags[key]);
+                    Object.assign(worldState.flags, saved.flags);
+                    dugTiles.clear(); saved.dug.forEach((key) => dugTiles.add(key));
+                    danceRun = saved.danceRun; danceInput = saved.danceInput;
+                    sakurajimaRun = saved.sakurajimaRun; sakurajimaInput = saved.sakurajimaInput;
+                    interactPressed = saved.pressed;
+                    setDanceControlsVisible(gameMode === "dragon-dance");
+                    setSakurajimaControlsVisible(gameMode === "sakurajima-run");
+                }
+            })()`);
+            check("equipped shovel finds hidden soil without a prompt and can be unequipped", gameplayChecks.hiddenDig && gameplayChecks.dug && gameplayChecks.persistedTool && gameplayChecks.unequipped);
+            check("garden pond supports fishing but not digging", gameplayChecks.gardenWater);
+            check("gorge passage requires facing the wall behind the chest", gameplayChecks.notInFront && gameplayChecks.behind && gameplayChecks.facesWall);
+            check("dance timing matches the beat and ramps up", gameplayChecks.beatHit && gameplayChecks.earlyMiss && gameplayChecks.danceRamp);
+            check("cart hazards ramp up and an idle player loses", gameplayChecks.ramp && gameplayChecks.idleLoses, JSON.stringify(gameplayChecks.counts));
+            const cartCoinChecks = run(`(() => {
+                const oldRun = sakurajimaRun;
+                const oldInput = sakurajimaInput;
+                const oldMode = gameMode;
+                const oldScene = currentScene;
+                const oldPlayer = { ...player };
+                const oldFlags = { ...worldState.flags };
+                const oldInventory = [...worldState.inventory];
+                const oldPickup = pickupAnimation;
+                try {
+                    const coins = SAKURA_RUN_EVENTS.filter((event) => event.type === "coin");
+                    const hazards = SAKURA_RUN_EVENTS.filter((event) => event.type !== "coin");
+                    const bounds = (event, tick) => {
+                        const depth = Math.max(0.06, Math.min(1, 1 - (event.at - tick) / SAKURA_APPROACH_FRAMES));
+                        const y = 54 + depth * 128;
+                        const scale = 0.38 + depth * 0.92;
+                        return event.type === "coin"
+                            ? [y - (event.elevated ? 17.5 : 12.5) * scale, y + (event.elevated ? -4.5 : 0.5) * scale]
+                            : [y - 29 * scale, y + 15 * scale];
+                    };
+                    const clear = coins.length > 0 && coins.every((coin) => hazards.every((hazard) => {
+                        const first = Math.max(coin.at, hazard.at) - SAKURA_APPROACH_FRAMES;
+                        const last = Math.min(coin.at, hazard.at) - 1;
+                        for (let tick = first; tick <= last; tick++) {
+                            const [coinTop, coinBottom] = bounds(coin, tick);
+                            const [hazardTop, hazardBottom] = bounds(hazard, tick);
+                            if (coinTop < hazardBottom && hazardTop < coinBottom) return false;
+                        }
+                        return true;
+                    }));
+
+                    const previous = Array.from({ length: SAKURA_RUN_DURATION + 1 }, () => [-1, -1, -1]);
+                    previous[0][1] = 1;
+                    for (let tick = 1; tick <= SAKURA_RUN_DURATION; tick++) {
+                        const events = SAKURA_RUN_EVENTS.filter((event) => event.at >= tick && event.at <= tick + 4);
+                        for (let lane = 0; lane < 3; lane++) {
+                            if (events.some((event) => event.type === "coin" ? event.lane !== lane : event.lane === lane)) continue;
+                            for (let from = 0; from < 3; from++) {
+                                if (previous[tick - 1][from] !== -1 && Math.abs(from - lane) <= 1) {
+                                    previous[tick][lane] = from;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    const path = Array(SAKURA_RUN_DURATION + 1);
+                    path[SAKURA_RUN_DURATION] = previous[SAKURA_RUN_DURATION].findIndex((from) => from !== -1);
+                    const possible = path[SAKURA_RUN_DURATION] !== -1;
+                    if (possible) {
+                        for (let tick = SAKURA_RUN_DURATION; tick > 0; tick--) {
+                            path[tick - 1] = previous[tick][path[tick]];
+                        }
+                    }
+                    delete worldState.flags["agent-k-mine-cache-found"];
+                    delete worldState.flags["agent-k-mine-route-found"];
+                    startSakurajimaRun();
+                    sakurajimaRun.state = "running";
+                    const jumpTicks = new Set(coins.filter((coin) => coin.elevated).map((coin) => coin.at - 18));
+                    if (possible) {
+                        for (let tick = 1; tick <= SAKURA_RUN_DURATION && sakurajimaRun.state === "running"; tick++) {
+                            if (path[tick] < path[tick - 1]) sakurajimaRunOnKey("arrowleft");
+                            if (path[tick] > path[tick - 1]) sakurajimaRunOnKey("arrowright");
+                            if (jumpTicks.has(tick)) sakurajimaRunOnKey("arrowup");
+                            updateSakurajimaRun();
+                        }
+                    }
+                    const collected = possible && sakurajimaRun.state === "won" &&
+                        sakurajimaRun.hits === 0 && sakurajimaRun.coins === SAKURA_TOTAL_COINS &&
+                        sakurajimaRun.collectedCoins.size === SAKURA_TOTAL_COINS &&
+                        sakurajimaRun.secretReward && worldState.flags["agent-k-mine-route-found"];
+                    leaveSakurajimaRun();
+                    const reachedCache = currentScene === "agent-k-mine";
+                    delete worldState.flags["agent-k-mine-route-found"];
+                    startSakurajimaRun();
+                    sakurajimaRun.state = "running";
+                    const skippedJump = Math.min(...jumpTicks);
+                    if (possible) {
+                        for (let tick = 1; tick <= SAKURA_RUN_DURATION && sakurajimaRun.state === "running"; tick++) {
+                            if (path[tick] < path[tick - 1]) sakurajimaRunOnKey("arrowleft");
+                            if (path[tick] > path[tick - 1]) sakurajimaRunOnKey("arrowright");
+                            if (tick !== skippedJump && jumpTicks.has(tick)) sakurajimaRunOnKey("arrowup");
+                            updateSakurajimaRun();
+                        }
+                    }
+                    const actualMiss = sakurajimaRun.state === "won" && sakurajimaRun.hits === 0 &&
+                        sakurajimaRun.coins === SAKURA_TOTAL_COINS - 1 &&
+                        sakurajimaRun.collectedCoins.size === SAKURA_TOTAL_COINS - 1 &&
+                        !sakurajimaRun.secretReward && !worldState.flags["agent-k-mine-route-found"];
+                    leaveSakurajimaRun();
+                    const normalExit = currentScene === "kagoshima";
+                    startSakurajimaRun();
+                    sakurajimaRun.coins = SAKURA_TOTAL_COINS - 1;
+                    sakurajimaRun.collectedCoins = new Set(SAKURA_COIN_INDEXES.slice(1));
+                    finishSakurajimaRun(true);
+                    const missedCoin = sakurajimaRun.state === "won" && !sakurajimaRun.secretReward && !worldState.flags["agent-k-mine-route-found"];
+                    startSakurajimaRun();
+                    sakurajimaRun.coins = SAKURA_TOTAL_COINS;
+                    sakurajimaRun.collectedCoins = new Set(SAKURA_COIN_INDEXES);
+                    finishSakurajimaRun(false);
+                    const failedRun = !sakurajimaRun.secretReward && !worldState.flags["agent-k-mine-route-found"];
+                    worldState.flags["agent-k-mine-cache-found"] = true;
+                    startSakurajimaRun();
+                    sakurajimaRun.coins = SAKURA_TOTAL_COINS;
+                    sakurajimaRun.collectedCoins = new Set(SAKURA_COIN_INDEXES);
+                    finishSakurajimaRun(true);
+                    const alreadyFound = !sakurajimaRun.secretReward;
+                    delete worldState.flags["agent-k-mine-cache-found"];
+                    startSakurajimaRun();
+                    const reset = sakurajimaRun.coins === 0 && sakurajimaRun.collectedCoins.size === 0 &&
+                        !sakurajimaRun.secretReward && sakurajimaRun.resolved.size === 0;
+                    sakurajimaRun.coins = SAKURA_TOTAL_COINS;
+                    finishSakurajimaRun(true);
+                    const countOnly = !sakurajimaRun.secretReward;
+                    return { clear, possible, collected, reachedCache, actualMiss, normalExit, missedCoin, failedRun, alreadyFound, reset, countOnly, count: coins.length };
+                } finally {
+                    sakurajimaRun = oldRun;
+                    sakurajimaInput = oldInput;
+                    gameMode = oldMode;
+                    currentScene = oldScene;
+                    Object.assign(player, oldPlayer);
+                    Object.keys(worldState.flags).forEach((key) => delete worldState.flags[key]);
+                    Object.assign(worldState.flags, oldFlags);
+                    worldState.inventory.length = 0;
+                    worldState.inventory.push(...oldInventory);
+                    pickupAnimation = oldPickup;
+                    updateCamera();
+                    setSakurajimaControlsVisible(gameMode === "sakurajima-run");
+                }
+            })()`);
+            check("cart coins never overlap obstacle sprites", cartCoinChecks.clear, JSON.stringify(cartCoinChecks));
+            check("every cart coin is collectible in a complete no-hit run", cartCoinChecks.possible && cartCoinChecks.collected && cartCoinChecks.reachedCache, JSON.stringify(cartCoinChecks));
+            check("a real run missing one coin finishes normally without the cache", cartCoinChecks.actualMiss && cartCoinChecks.normalExit, JSON.stringify(cartCoinChecks));
+            check("missing a coin, failing, or already finding the cache does not grant it", cartCoinChecks.missedCoin && cartCoinChecks.failedRun && cartCoinChecks.alreadyFound);
+            check("cart retry resets coins and a forged count cannot grant the cache", cartCoinChecks.reset && cartCoinChecks.countOnly);
+
+            const cartControlChecks = run(`(() => {
+                const oldRun = sakurajimaRun, oldInput = sakurajimaInput, oldMode = gameMode;
+                const oldFlags = { ...worldState.flags }, oldInventory = [...worldState.inventory];
+                const oldPickup = pickupAnimation;
+                try {
+                    startSakurajimaRun();
+                    sakurajimaRun.state = "running";
+                    sakurajimaRunOnKey("arrowleft");
+                    sakurajimaRunOnKey("arrowup");
+                    updateSakurajimaRun();
+                    const simultaneous = sakurajimaRun.lane === 0 && sakurajimaRun.jumpFrames === SAKURA_JUMP_FRAMES;
+                    const followsVisual = !sakurajimaEventIsAvoidable(sakurajimaRun, { lane: 1, type: "boulder" }) &&
+                        sakurajimaEventIsAvoidable(sakurajimaRun, { lane: 0, type: "boulder" });
+                    updateSakurajimaRun();
+                    const shiftedHitbox = sakurajimaEventIsAvoidable(sakurajimaRun, { lane: 1, type: "boulder" }) &&
+                        !sakurajimaEventIsAvoidable(sakurajimaRun, { lane: 0, type: "boulder" });
+                    sakurajimaRun.jumpFrames = SAKURA_JUMP_FRAMES - 1;
+                    const lowJumpHits = !sakurajimaEventIsAvoidable(sakurajimaRun, { lane: 0, type: "timber" });
+                    sakurajimaRun.jumpFrames = SAKURA_JUMP_FRAMES / 2;
+                    const highJumpClears = sakurajimaEventIsAvoidable(sakurajimaRun, { lane: 0, type: "timber" });
+                    sakurajimaRunOnKey("arrowdown");
+                    updateSakurajimaRun();
+                    const ducks = sakurajimaRun.duckFrames > 0 && sakurajimaRun.jumpFrames === 0 &&
+                        sakurajimaEventIsAvoidable(sakurajimaRun, { lane: 0, type: "overhang" });
+                    sakurajimaRunOnKey("arrowright");
+                    sakurajimaRunOnKey("arrowright");
+                    updateSakurajimaRun();
+                    updateSakurajimaRun();
+                    const queuedLanes = sakurajimaRun.lane === 2;
+
+                    startSakurajimaRun();
+                    sakurajimaRun.state = "running";
+                    sakurajimaRun.jumpCooldown = 4;
+                    sakurajimaRunOnKey("arrowup");
+                    for (let i = 0; i < 4; i++) updateSakurajimaRun();
+                    const bufferedJump = sakurajimaRun.jumpFrames === SAKURA_JUMP_FRAMES;
+                    const button = cartControls.querySelector('[data-cart-action="left"]');
+                    button.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+                    updateSakurajimaRun();
+                    const touch = sakurajimaRun.lane === 0;
+
+                    const coin = SAKURA_RUN_EVENTS.find((event) => event.elevated);
+                    const prepareCoin = () => {
+                        startSakurajimaRun();
+                        sakurajimaRun.state = "running";
+                        sakurajimaRun.elapsed = coin.at - 1;
+                        sakurajimaRun.lane = coin.lane;
+                        sakurajimaRun.laneVisual = coin.lane;
+                        SAKURA_RUN_EVENTS.forEach((event, index) => {
+                            if (event.at < coin.at) sakurajimaRun.resolved.add(index);
+                        });
+                    };
+                    prepareCoin();
+                    updateSakurajimaRun();
+                    sakurajimaRun.jumpFrames = SAKURA_JUMP_FRAMES / 2;
+                    updateSakurajimaRun();
+                    const missedHighCoin = sakurajimaRun.coins === 0;
+                    prepareCoin();
+                    sakurajimaRun.jumpFrames = SAKURA_JUMP_FRAMES / 2;
+                    updateSakurajimaRun();
+                    const collectedHighCoin = sakurajimaRun.coins === 1 && sakurajimaRun.collectedCoins.size === 1;
+                    drawSakurajimaRun();
+
+                    startSakurajimaRun();
+                    sakurajimaRun.state = "running";
+                    hitSakurajimaObstacle(sakurajimaRun, { type: "boulder" });
+                    for (let i = 0; i < 60; i++) updateSakurajimaRun();
+                    hitSakurajimaObstacle(sakurajimaRun, { type: "boulder" });
+                    const recovery = sakurajimaRun.hits === 1;
+                    sakurajimaRun.state = "failed";
+                    sakurajimaRun.coins = 3;
+                    sakurajimaRun.collectedCoins.add(1);
+                    sakurajimaRunOnKey(" ");
+                    updateSakurajimaRun();
+                    const retry = sakurajimaRun.state === "intro" && sakurajimaRun.coins === 0 &&
+                        sakurajimaRun.collectedCoins.size === 0 && sakurajimaRun.hits === 0;
+                    return { simultaneous, followsVisual, shiftedHitbox, lowJumpHits, highJumpClears, ducks, queuedLanes,
+                        bufferedJump, touch, missedHighCoin, collectedHighCoin, recovery, retry };
+                } finally {
+                    sakurajimaRun = oldRun; sakurajimaInput = oldInput; gameMode = oldMode;
+                    Object.keys(worldState.flags).forEach((key) => delete worldState.flags[key]);
+                    Object.assign(worldState.flags, oldFlags);
+                    worldState.inventory.length = 0; worldState.inventory.push(...oldInventory);
+                    pickupAnimation = oldPickup;
+                    setSakurajimaControlsVisible(gameMode === "sakurajima-run");
+                }
+            })()`);
+            check("cart inputs combine, queue and buffer on keyboard and touch", cartControlChecks.simultaneous && cartControlChecks.queuedLanes && cartControlChecks.bufferedJump && cartControlChecks.touch, JSON.stringify(cartControlChecks));
+            check("cart hitboxes follow visible lanes, jump height and ducking", cartControlChecks.followsVisual && cartControlChecks.shiftedHitbox && cartControlChecks.lowJumpHits && cartControlChecks.highJumpClears && cartControlChecks.ducks, JSON.stringify(cartControlChecks));
+            check("raised coins require a jump and missed coins cannot be collected late", cartControlChecks.missedHighCoin && cartControlChecks.collectedHighCoin, JSON.stringify(cartControlChecks));
+            check("cart gives recovery time and retry resets the run", cartControlChecks.recovery && cartControlChecks.retry, JSON.stringify(cartControlChecks));
 
             await sleep(500);
             check("no runtime errors were reported", game.roninErrors.length === 0, game.roninErrors.join(" | "));

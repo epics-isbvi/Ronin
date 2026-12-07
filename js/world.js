@@ -366,7 +366,7 @@ const specialTree = {
     dialogue: [
         "A red ribbon is tied around this tree.",
         "There is something hidden beneath the roots.",
-        "You found a small iron key beneath the roots."
+        "You found a cabin key beneath the roots."
     ]
 };
 
@@ -682,6 +682,19 @@ const gates = [
         requiresItems: ["east-key"],
         action: "advance-to-hakodate",
         scene: "tokyo"
+    },
+    {
+        id: "tokyo-return-gate",
+        x: 16,
+        y: 104,
+        width: 16,
+        height: 16,
+        prompt: "Return",
+        speaker: "Gate",
+        dialogue: ["You return to Kagoshima."],
+        requires: ["returned-to-tokyo"],
+        action: "retreat-to-kagoshima",
+        scene: "tokyo"
     }
 ];
 
@@ -690,6 +703,7 @@ const gates = [
 const REGION_ENTRY = { x: 48, y: 176, direction: "right" };
 const REGION_RETURN_ARRIVAL = { x: 592, y: 176, direction: "left" };
 const TOKYO_ARRIVAL = { x: 264, y: 108, direction: "left" };
+const TOKYO_WEST_ARRIVAL = { x: 32, y: 108, direction: "right" };
 
 const regionDefinitions = {
     aomori: {
@@ -1107,7 +1121,7 @@ const bossDefinitions = {
         name: "Lord of Kanazawa",
         combatPromptMode: "none",
         maxHealth: 36,
-        attackDamage: 8,
+        attackDamage: 6,
         idleFrames: 50,
         tellFrames: 58,
         comboTellFrames: 38,
@@ -1119,8 +1133,8 @@ const bossDefinitions = {
         crestColor: "#d6b56c",
         hideAttackCallouts: true,
         counterAttackOnEarlyAttack: true,
-        counterDamage: 9,
-        feintCounterDamage: 6,
+        counterDamage: 7,
+        feintCounterDamage: 5,
         openingScale: [1, 0.9, 0.8],
         phases: [
             {
@@ -1721,7 +1735,9 @@ const scrollingScenes = {
     "oirase-gorge": { map: gorgeMap, width: GORGE_WIDTH, height: GORGE_HEIGHT },
     ship: { map: shipMap, width: SHIP_WIDTH, height: SHIP_HEIGHT },
     "busan-home": { map: indoorMap, width: MAP_WIDTH, height: MAP_HEIGHT },
-    warehouse: { map: warehouseMap, width: WAREHOUSE_WIDTH, height: WAREHOUSE_HEIGHT }
+    warehouse: { map: warehouseMap, width: WAREHOUSE_WIDTH, height: WAREHOUSE_HEIGHT },
+    "agent-k-hideout": { map: indoorMap, width: MAP_WIDTH, height: MAP_HEIGHT },
+    "agent-k-mine": { map: indoorMap, width: MAP_WIDTH, height: MAP_HEIGHT }
 };
 
 let guardCatch = null;
@@ -1740,7 +1756,7 @@ let nagasakiActivity = null;
 let nagasakiInput = null;
 let nagasakiWaterRotations = [0, 2, 1, 1, 2, 1];
 let sakurajimaRun = null;
-let sakurajimaInput = null;
+let sakurajimaInput = [];
 let finalRestraint = null;
 let finalRestraintInput = null;
 
@@ -1755,6 +1771,7 @@ const hakodateFishermen = [
         story: "I need a branch for my rod: medium width, perfectly straight, and mature.",
         hint: "Inspect the trees in the grove north of town, west of the castle.",
         thanks: ["A fine, straight branch! Here, take my rod."],
+        found: "straight-branch",
         gear: "fishing-rod"
     },
     {
@@ -1869,6 +1886,7 @@ const fishermanInteractions = hakodateFishermen.flatMap((fisherman) => {
             requires: [found],
             excludes: [done],
             setsFlag: done,
+            consumeItems: [fisherman.found],
             items: [fisherman.gear]
         },
         {
@@ -1905,7 +1923,7 @@ const storytellerInteractions = [
         speaker: "Road Storyteller",
         dialogue: [
             "So the daimyo of Goryokaku has fallen. The whole town felt it.",
-            "The road north to Aomori is yours to take. Here, the gate key.",
+            "The road north is yours to take. Here is the key to Aomori.",
             "Walk well, traveler."
         ],
         requires: ["daimyo-defeated"],
@@ -2173,7 +2191,10 @@ const busanInteractions = [
         height: 20,
         prompt: "Talk",
         speaker: "Choreographer",
-        dialogue: ["Your swordsmanship is adequate, young warrior. But your stage presence needs considerable work."],
+        dialogue: [
+            "Your swordsmanship is adequate, young warrior. But your stage presence needs considerable work.",
+            "If you hear an unfamiliar beat, try listening behind the eastern side of the stage."
+        ],
         requires: ["dragon-dance-completed"],
         scene: "busan"
     },
@@ -2776,6 +2797,145 @@ const gardenBrotherQuestInteractions = [
     }
 ];
 
+const agentKSecretInteractions = [
+    {
+        id: "agent-k-maze-cache",
+        x: 144,
+        y: 112,
+        width: 32,
+        height: 24,
+        prompt: "Read",
+        speaker: "Agent K's letter",
+        dialogue: [
+            "Excellent. Most people would have given up after the second wrong turn.",
+            "The Order has always believed that controlling the path controls the destination. It's a useful philosophy when you're trying to keep people from asking questions.",
+            "This chest contains a few documents I've managed to recover from the archives. Some concern a man named Taro.",
+            "The official records describe him as a minor historical figure, an unimportant footnote in a much larger story. That description is convenient for the Order. It is also misleading.",
+            "Taro's story is considerably more important than the Order wants anyone to know. I've spent years wondering why his records were altered and why certain details were deliberately removed.",
+            "I think I'm beginning to understand. There is more to find. And be careful. Some of the places I've hidden things are not quite as empty as they appear. — K"
+        ],
+        requires: ["agent-k-maze-chamber-open"],
+        excludes: ["agent-k-maze-letter-found"],
+        setsFlag: "agent-k-maze-letter-found",
+        scene: "agent-k-hideout"
+    },
+    {
+        id: "agent-k-gorge-meeting",
+        x: 208,
+        y: 104,
+        width: 16,
+        height: 24,
+        prompt: "Talk",
+        speaker: "Agent K",
+        agentKAppearance: true,
+        dialogue: [
+            "Ah. There you are. I was beginning to wonder whether you'd find that passage.",
+            "I suppose I should have expected you to. Victoria seems to have a talent for finding people who refuse to take the obvious route.",
+            "I owe you an explanation. Taro's story is connected to my family's history, more closely than I ever imagined.",
+            "For years, I believed the Order's version of events. I was raised to believe that its records were complete, its history accurate, and its decisions justified.",
+            "Then Victoria found something. She discovered records connecting my family to Taro, records the Order had deliberately concealed.",
+            "At first, I thought they were fabrications. But the more I investigated, the more the pieces fit together.",
+            "The Order hadn't simply forgotten Taro. It had worked very hard to make sure everyone else forgot him, too. Victoria helped me see what that meant.",
+            "I can't tell you everything yet. But I can tell you this: the Order is not what it claims to be. And Victoria is in more danger than she realizes.",
+            "We need to keep moving. I'll leave you a piece of the puzzle."
+        ],
+        requires: ["agent-k-gorge-meeting-active"],
+        excludes: ["agent-k-gorge-meeting"],
+        setsFlag: "agent-k-gorge-meeting",
+        scene: "agent-k-hideout"
+    },
+    {
+        id: "agent-k-hideout-exit",
+        x: 144,
+        y: 208,
+        width: 32,
+        height: 16,
+        prompt: "Leave",
+        speaker: "Door",
+        dialogue: ["You slip back through the narrow passage."],
+        action: "leave-agent-k-hideout",
+        scene: "agent-k-hideout"
+    },
+    {
+        id: "agent-k-busan-song",
+        x: 600,
+        y: 176,
+        width: 16,
+        height: 20,
+        prompt: "Listen",
+        speaker: "Taro",
+        dialogue: ["A strange, bright rhythm pulses from behind the stage."],
+        action: "start-agent-k-dragon-dance",
+        excludes: ["agent-k-busan-song-complete"],
+        scene: "busan"
+    },
+    ...[0, 1, 3].map((warehouseIndex) => ({
+        id: `agent-k-sakata-door-${warehouseIndex + 1}`,
+        x: SAKATA_WAREHOUSES[warehouseIndex].x + 24,
+        y: 112,
+        width: 16,
+        height: 16,
+        prompt: "Inspect",
+        speaker: `Warehouse ${warehouseIndex + 1}`,
+        dialogue: ["The old door gives a soft creak, then settles back into place."],
+        action: `agent-k-sakata-door-${warehouseIndex + 1}`,
+        excludes: ["agent-k-hut-key"],
+        scene: "sakata"
+    })),
+    {
+        id: "agent-k-sakata-hut",
+        x: 112,
+        y: 352,
+        width: 32,
+        height: 20,
+        prompt: "Open",
+        speaker: "Hut",
+        dialogue: [
+            "The key turns. Inside, tucked beneath a floorboard, is a folded letter.",
+            "You're good at looking beyond the obvious. The records I hid fit into a larger account, but you don't need to find any other cache to understand this: the Order altered Taro's history.",
+            "I've spent a long time studying Taro's history. The strange thing is that the more I learn about him, the less sense the Order's official account makes.",
+            "There are references to people, events, and relationships that simply disappeared from the records. Why erase someone from history? Because sometimes the truth is more dangerous than any enemy.",
+            "I used to think my job was to protect the Order. Now I think my job is to protect the truth from the Order.",
+            "Victoria has been helping me reconstruct the missing pieces. She's much better at this than I am, incidentally. Please don't tell her I said that. There is still more evidence to find. — K"
+        ],
+        requiresItems: ["agent-k-hut-key"],
+        excludes: ["agent-k-sakata-letter-found"],
+        setsFlag: "agent-k-sakata-letter-found",
+        scene: "sakata"
+    },
+    {
+        id: "agent-k-mine-cache",
+        x: 144,
+        y: 112,
+        width: 32,
+        height: 24,
+        prompt: "Open",
+        speaker: "Agent K's cache",
+        dialogue: [
+            "You found it. I have to say, I'm impressed. I hoped someone would notice all those coins.",
+            "These documents are the most important evidence I've managed to recover. They contain records of the Order's attempts to rewrite Taro's history, along with information about the people who helped carry out those changes.",
+            "And there's something else. Victoria's name appears in some of the more recent records. The Order knows she's been investigating. I don't think she realizes just how much danger she's in.",
+            "I've been trying to arrange a way to get her out, but I can't do it alone. These documents may help expose what the Order has been doing, but we need to move quickly.",
+            "When you return to Tokyo, look carefully. I'll be there with the next step. Someone you think you know may not be who they appear to be. I think it's time we stopped hiding. — K"
+        ],
+        excludes: ["agent-k-mine-cache-found"],
+        setsFlag: "agent-k-mine-cache-found",
+        scene: "agent-k-mine"
+    },
+    {
+        id: "agent-k-mine-exit",
+        x: 144,
+        y: 208,
+        width: 32,
+        height: 16,
+        prompt: "Leave",
+        speaker: "Passage",
+        dialogue: ["You follow the old rails back out of the mine."],
+        action: "leave-agent-k-mine",
+        scene: "agent-k-mine"
+    }
+];
+
 const interactables = [
     ...fishermanInteractions,
     ...storytellerInteractions,
@@ -2784,6 +2944,7 @@ const interactables = [
     ...nagasakiGardenInteractions,
     ...formerComradeInteractions,
     ...gardenBrotherQuestInteractions,
+    ...agentKSecretInteractions,
     {
         id: "ship-captain",
         x: 192,
@@ -3458,7 +3619,7 @@ const interactables = [
         prompt: "Talk",
         speaker: npc.name,
         dialogue: [
-            "You found the iron key. The cabin door should open for you now."
+            "You found the cabin key. The door should open for you now."
         ],
         requires: ["hut-key-found"],
         excludes: ["wood-sword-found", "fathers-sword-found", "returned-to-tokyo"],
@@ -3489,7 +3650,7 @@ const interactables = [
         prompt: "Talk",
         speaker: npc.name,
         dialogue: [
-            "You found Father's Sword. Take this key to the eastern road."
+            "You found Father's Sword. Take this key to Hakodate."
         ],
         requires: ["fathers-sword-found"],
         excludes: ["east-key-found", "returned-to-tokyo"],
@@ -3520,7 +3681,7 @@ const interactables = [
         height: hutDoor.height,
         prompt: "Locked",
         speaker: "Door",
-        dialogue: ["The iron key turns in the lock."],
+        dialogue: ["The cabin key turns in the lock."],
         blockedDialogue: ["The cabin door is locked."],
         requiresItems: ["hut-key"],
         action: "enter-hut",
