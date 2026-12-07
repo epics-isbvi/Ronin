@@ -708,6 +708,11 @@ const regionDefinitions = {
             "A patrolman once praised Sakuma Jubei's discipline, then spoke sharply of Mitsuhide's followers who abandoned their obligations.",
             "Take this key for the road to Sakata."
         ],
+        requires: ["inari-daimyo-defeated"],
+        blockedDialogue: [
+            "The road to Sakata must wait.",
+            "Defeat the Lady Daimyo at Takayama Inari, then return for the key."
+        ],
         setsFlag: "former-comrade-reputation-discovered",
         nextLand: "sakata"
     },
@@ -728,6 +733,11 @@ const regionDefinitions = {
             "A post-Yamazaki register lists Sakuma Jubei among those given new service. No scandal is noted; only that his name endured.",
             "Take this key for the road to Kanazawa."
         ],
+        requires: ["yakuza-boss-defeated"],
+        blockedDialogue: [
+            "The road to Kanazawa must wait.",
+            "Defeat the Yakuza Boss in the warehouse, then return for the key."
+        ],
         setsFlag: "former-comrade-aftermath-discovered",
         nextLand: "kanazawa"
     },
@@ -744,6 +754,11 @@ const regionDefinitions = {
             "The castle's tea master tests every guest. Mind your manners.",
             "Your father trained beside Sakuma Jubei. Jubei's folded cut returned along the same line as his guard; wait for the shoulder before answering it.",
             "Take this key for the road to Busan."
+        ],
+        requires: ["kanazawa-daimyo-defeated"],
+        blockedDialogue: [
+            "The road to Busan must wait.",
+            "Defeat the Lord of Kanazawa in the castle, then return for the key."
         ],
         setsFlag: "former-comrade-sword-style-discovered",
         nextLand: "busan"
@@ -2391,6 +2406,65 @@ const nagasakiGardenInteractions = [
     }
 ];
 
+const jubeiEncounters = [
+    {
+        id: "jubei-aomori-encounter",
+        scene: "aomori",
+        dialogueSpeakers: ["Sakuma Jubei", "Taro", "Sakuma Jubei", "Taro", "Sakuma Jubei", "Taro"],
+        dialogue: [
+            "That crest. Some bloodlines never learn when to leave a question alone.",
+            "You know my family?",
+            "I know a son following his father's footsteps into the trees. The trees may have better judgment.",
+            "Wait! Who are you?",
+            "Sakuma Jubei. Keep looking, young ronin. I have an appointment you would only make late.",
+            "Who is he? How did he know Father?"
+        ]
+    },
+    {
+        id: "jubei-sakata-encounter",
+        scene: "sakata",
+        requires: ["former-comrade-aftermath-discovered"],
+        dialogueSpeakers: ["Sakuma Jubei", "Taro", "Sakuma Jubei", "Taro", "Sakuma Jubei", "Taro"],
+        dialogue: [
+            "A ledger? I see the trees did not teach you to stop asking questions.",
+            "It says you found a new lord after Yamazaki. What happened to my father?",
+            "A clerk records who receives a stipend, not who went hungry while waiting for one. Ink is a poor witness.",
+            "Then tell me what really happened.",
+            "If you want answers, young ronin, ask someone who was not paid to write them down. I have another road to take.",
+            "He was watching me again. What is he leaving out?"
+        ]
+    },
+    {
+        id: "jubei-kanazawa-encounter",
+        scene: "kanazawa",
+        requires: ["kanazawa-daimyo-defeated"],
+        dialogueSpeakers: ["Sakuma Jubei", "Taro", "Sakuma Jubei", "Taro", "Sakuma Jubei", "Sakuma Jubei"],
+        dialogue: [
+            "You defeated the lord. Your father would have noticed your footwork before your victory.",
+            "Are you here to test it yourself?",
+            "Not today. A sharp blade does not make a wise hand. Your father learned that lesson at a terrible cost.",
+            "Was that a warning, or a threat?",
+            "If I meant to threaten you, young ronin, you would not have to ask.",
+            "Keep your questions. But think about who pays for the answers. I will not be the one to stop you here."
+        ]
+    },
+    {
+        id: "jubei-nagasaki-encounter",
+        scene: "nagasaki",
+        requires: ["nagasaki-truth-learned"],
+        dialogueSpeakers: ["Sakuma Jubei", "Taro", "Sakuma Jubei", "Taro", "Sakuma Jubei", "Taro", "Sakuma Jubei"],
+        dialogue: [
+            "So the old traveler told you. I hoped he might spare you some of it.",
+            "He said you and Father were close. You watched me search all this time.",
+            "We were. He trusted me with his life, and I trusted him with mine. We saw the same suffering and chose different duties.",
+            "You could have told me.",
+            "Perhaps. I did not know whether you wanted the truth or someone to blame. I was afraid I would give you both.",
+            "Come back to Tokyo with me. We can settle this there.",
+            "I will be waiting, young ronin. This time I will not leave."
+        ]
+    }
+];
+
 const formerComradeInteractions = [
     {
         id: "tokyo-sakuma-order",
@@ -3486,4 +3560,3 @@ const interactables = [
     ...regionalForwardGates,
     ...regionalReturnGates
 ];
-

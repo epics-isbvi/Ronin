@@ -159,6 +159,21 @@ const RoninAudio = (function () {
             noise(0.2, 0.6, 900);
             tone(300, 0.25, { type: "sawtooth", gain: 0.4, slideTo: 80 });
         },
+        slash: () => {
+            noise(0.12, 0.28, 2400);
+            tone(520, 0.16, { type: "sawtooth", gain: 0.24, slideTo: 150 });
+        },
+        guard: () => {
+            tone(760, 0.09, { type: "triangle", gain: 0.28, slideTo: 420 });
+            tone(1140, 0.12, { type: "sine", gain: 0.16, at: context.currentTime + 0.035 });
+        },
+        dodge: () => noise(0.16, 0.2, 1800),
+        telegraph: () => tone(440, 0.16, { type: "sine", gain: 0.22, slideTo: 330 }),
+        defeat: () => {
+            [392, 330, 262, 196].forEach((frequency, index) => {
+                tone(frequency, 0.32, { type: "triangle", gain: 0.32, at: context.currentTime + index * 0.14 });
+            });
+        },
         victory: () => {
             [392, 523, 659, 784, 1046].forEach((frequency, index) => {
                 tone(frequency, 0.22, { type: "triangle", gain: 0.45, at: context.currentTime + index * 0.11 });
@@ -348,8 +363,24 @@ const RoninAudio = (function () {
             playEffect("hit");
         }
 
-        if (state.mode === "explore" && last.mode === "boss-result") {
-            playEffect("victory");
+        if (state.mode === "boss" && last.mode === "boss") {
+            if (state.bossAction && state.bossAction !== last.bossAction) {
+                playEffect(state.bossAction === "attack"
+                    ? "slash"
+                    : state.bossAction === "block" ? "guard" : "dodge");
+            }
+
+            if (state.bossState !== last.bossState) {
+                if (state.bossState === "tell") {
+                    playEffect("telegraph");
+                } else if (state.bossState === "strike") {
+                    playEffect("slash");
+                }
+            }
+        }
+
+        if (state.mode === "boss-result" && last.mode === "boss") {
+            playEffect(state.bossResult === "victory" ? "victory" : "defeat");
         }
 
         if (state.dialogue !== last.dialogue && state.dialogue > 0) {

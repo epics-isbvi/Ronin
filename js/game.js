@@ -2726,6 +2726,37 @@ let activeInteraction = null;
 let interactionDialogueIndex = 0;
 let pickupAnimation = null;
 
+function startJubeiEncounter() {
+
+    if (activeInteraction || worldState.flags["returned-to-tokyo"]) {
+        return false;
+    }
+
+    const encounter = jubeiEncounters.find((entry) =>
+        entry.scene === currentScene &&
+        worldState.flags[entry.id] !== true &&
+        (!entry.requires || entry.requires.every((flag) => worldState.flags[flag] === true))
+    );
+
+    if (!encounter) {
+        return false;
+    }
+
+    updateCamera();
+    activeInteraction = {
+        ...encounter,
+        x: Math.max(camera.x + 12, Math.min(camera.x + GAME_WIDTH - 30, player.x + 36)),
+        y: Math.max(camera.y + 8, Math.min(camera.y + 100, player.y - 32)),
+        speaker: "Sakuma Jubei",
+        setsFlag: encounter.id,
+        jubeiEncounter: true
+    };
+    interactionDialogueIndex = 0;
+    player.moving = false;
+    interactPressed = false;
+    return true;
+}
+
 function isInteractionAvailable(interaction) {
 
     if (interaction.scene && interaction.scene !== currentScene) {
@@ -4280,6 +4311,10 @@ function update() {
         return;
     }
 
+    if (startJubeiEncounter()) {
+        return;
+    }
+
     let moveX = 0;
     let moveY = 0;
 
@@ -4288,19 +4323,19 @@ function update() {
     // Keyboard
     // ------------------------------------
 
-    if (keys["arrowleft"] || keys["a"]) {
+    if (!activeInteraction?.jubeiEncounter && (keys["arrowleft"] || keys["a"])) {
         moveX -= 1;
     }
 
-    if (keys["arrowright"] || keys["d"]) {
+    if (!activeInteraction?.jubeiEncounter && (keys["arrowright"] || keys["d"])) {
         moveX += 1;
     }
 
-    if (keys["arrowup"] || keys["w"]) {
+    if (!activeInteraction?.jubeiEncounter && (keys["arrowup"] || keys["w"])) {
         moveY -= 1;
     }
 
-    if (keys["arrowdown"] || keys["s"]) {
+    if (!activeInteraction?.jubeiEncounter && (keys["arrowdown"] || keys["s"])) {
         moveY += 1;
     }
 
@@ -4309,7 +4344,7 @@ function update() {
     // Joystick
     // ------------------------------------
 
-    if (joystickActive) {
+    if (joystickActive && !activeInteraction?.jubeiEncounter) {
 
         moveX = joystickX;
         moveY = joystickY;
@@ -10511,10 +10546,7 @@ function drawShipScene() {
     drawShipCrewMember(400, 236, "#8c2f39", "#30231d");
 }
 
-function drawFormerComrade() {
-
-    const x = 232;
-    const y = 144;
+function drawFormerComrade(x = 232, y = 144) {
 
     ctx.fillStyle = "rgba(25, 22, 18, 0.35)";
     ctx.fillRect(x - 2, y + 21, 20, 3);
@@ -10605,6 +10637,9 @@ function draw() {
         ctx.save();
         ctx.translate(-camera.x, -camera.y);
         drawRegionScene();
+        if (activeInteraction?.jubeiEncounter) {
+            drawFormerComrade(activeInteraction.x, activeInteraction.y);
+        }
         drawTaro();
         ctx.restore();
     }
@@ -12263,6 +12298,9 @@ function observeAudio() {
         items: worldState.inventory.length,
         health: player.health,
         bossHealth: bossCombat ? bossCombat.bossHealth : null,
+        bossState: bossCombat ? bossCombat.state : null,
+        bossAction: bossCombat ? bossCombat.playerAction : null,
+        bossResult: bossCombat ? bossCombat.result : null,
         dialogue: activeInteraction ? interactionDialogueIndex + 1 : 0,
         menu: gamePaused || journalOpen || inventoryOpen,
         moving: player.moving,

@@ -20,4 +20,4 @@ A top-down browser game (vanilla JS + canvas) with Supabase accounts and cloud s
 
 ## Smoke test
 
-Serve the repo and open `http://localhost:8000/tests/smoke.html`. It loads the game, starts a fake user, updates and draws every scene, and reports PASS/FAIL.
+Serve the repo and open `http://localhost:8000/tests/smoke.html`. It loads the game, starts a fake user, updates and draws every scene, checks Jubei's encounter milestones and completion flags, and reports PASS/FAIL.

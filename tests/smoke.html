@@ -66,6 +66,8 @@
                 "kenrokuen", "busan-home", "ship", "inari-hall", "oirase-gorge",
                 ...Object.keys(regionalMaps)
             ])]`);
+            const encounterFlags = run(`jubeiEncounters.map((entry) => [entry.id, worldState.flags[entry.id]])`);
+            run(`jubeiEncounters.forEach((entry) => { worldState.flags[entry.id] = true; })`);
 
             for (const scene of scenes) {
                 let problem = "";
@@ -79,7 +81,78 @@
                 check(`scene "${scene}" updates and draws`, problem === "", problem);
             }
 
+            run(`(${JSON.stringify(encounterFlags)}).forEach(([flag, value]) => {
+                if (value === null) delete worldState.flags[flag];
+                else worldState.flags[flag] = value;
+            })`);
+
             run(`currentScene = "tokyo"; player.x = 148; player.y = 108;`);
+
+            const encounterChecks = run(`(() => {
+                const flags = { ...worldState.flags };
+                const scene = currentScene;
+                const position = { x: player.x, y: player.y, moving: player.moving, direction: player.direction };
+                const cameraPosition = { ...camera };
+                const interaction = activeInteraction;
+                const dialogueIndex = interactionDialogueIndex;
+                const results = [];
+
+                try {
+                    delete worldState.flags["returned-to-tokyo"];
+                    for (const encounter of jubeiEncounters) {
+                        currentScene = encounter.scene;
+                        player.x = 148;
+                        player.y = 108;
+                        activeInteraction = null;
+                        delete worldState.flags[encounter.id];
+                        (encounter.requires || []).forEach((flag) => delete worldState.flags[flag]);
+
+                        if (encounter.requires) {
+                            results.push({
+                                name: encounter.scene + " waits for its story milestone",
+                                passed: !startJubeiEncounter()
+                            });
+                            encounter.requires.forEach((flag) => { worldState.flags[flag] = true; });
+                        }
+
+                        update();
+                        const started = activeInteraction && activeInteraction.id === encounter.id;
+                        if (started) {
+                            draw();
+                            const startX = player.x;
+                            keys["d"] = true;
+                            update();
+                            delete keys["d"];
+                            results.push({
+                                name: encounter.scene + " encounter keeps Taro in place",
+                                passed: player.x === startX
+                            });
+                            const lines = activeInteraction.dialogue.length;
+                            for (let index = 0; index < lines; index++) {
+                                interactPressed = true;
+                                update();
+                            }
+                        }
+                        results.push({
+                            name: encounter.scene + " encounter completes once and is saved",
+                            passed: Boolean(started && !activeInteraction &&
+                                getSaveData().flags[encounter.id] && !startJubeiEncounter())
+                        });
+                    }
+                } finally {
+                    Object.keys(worldState.flags).forEach((flag) => delete worldState.flags[flag]);
+                    Object.assign(worldState.flags, flags);
+                    currentScene = scene;
+                    Object.assign(player, position);
+                    Object.assign(camera, cameraPosition);
+                    activeInteraction = interaction;
+                    interactionDialogueIndex = dialogueIndex;
+                    interactPressed = false;
+                }
+
+                return results;
+            })()`);
+            encounterChecks.forEach((result) => check(result.name, result.passed));
 
             let menuProblem = "";
 
