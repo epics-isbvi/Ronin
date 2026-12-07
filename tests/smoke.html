@@ -789,6 +789,117 @@
             check("gorge passage requires facing the wall behind the chest", gameplayChecks.notInFront && gameplayChecks.behind && gameplayChecks.facesWall);
             check("dance timing matches the beat and ramps up", gameplayChecks.beatHit && gameplayChecks.earlyMiss && gameplayChecks.danceRamp);
             check("cart hazards ramp up and an idle player loses", gameplayChecks.ramp && gameplayChecks.idleLoses, JSON.stringify(gameplayChecks.counts));
+            const danceMusicChecks = run(`(() => {
+                const oldRun = danceRun, oldInput = danceInput, oldMode = gameMode;
+                const oldPlay = RoninAudio.playDanceStep;
+                try {
+                    let calls = [];
+                    RoninAudio.playDanceStep = (round, secret, beatIndex, subdivision, beatFrames) =>
+                        calls.push({ tick: danceRun.tick, round, secret, beatIndex, subdivision, beatFrames });
+                    const charts = [DRAGON_DANCE_ROUNDS, AGENT_K_DANCE_ROUNDS];
+                    const synchronized = charts.every((rounds, secret) => rounds.every((chart, round) => {
+                        startDragonDance(Boolean(secret));
+                        beginDragonDanceRound(round);
+                        calls = [];
+                        for (let tick = 0; tick < chart.beat * 2; tick++) updateDragonDance();
+                        const drums = calls.filter((call) => call.subdivision === 0);
+                        const subdivisions = calls.filter((call) => call.subdivision !== 0);
+                        return drums.length === 2 && drums.every((call, index) =>
+                            call.tick === (index + 1) * chart.beat && call.beatIndex === index &&
+                            call.round === round && call.secret === Boolean(secret) && call.beatFrames === chart.beat) &&
+                            subdivisions.length === 6 && subdivisions.every((call) =>
+                                call.tick % chart.beat === Math.round(chart.beat * call.subdivision / 4));
+                    }));
+                    startDragonDance();
+                    beginDragonDanceRound(0);
+                    const chart = DRAGON_DANCE_ROUNDS[0];
+                    danceRun.step = chart.notes.length - 1;
+                    danceRun.roundHits = Math.ceil(chart.notes.length * DANCE_REQUIRED_ACCURACY) - 1;
+                    danceRun.tick = chart.notes.length * chart.beat - 5;
+                    danceInput = chart.notes[chart.notes.length - 1];
+                    calls = [];
+                    updateDragonDance();
+                    const waitsForFinalBeat = danceRun.pendingCompletion && danceRun.state === "playing";
+                    for (let tick = 0; tick < 4; tick++) updateDragonDance();
+                    const finalBeat = danceRun.state === "round-clear" && calls.some((call) =>
+                        call.subdivision === 0 && call.tick === chart.notes.length * chart.beat);
+                    beginDragonDanceRound(0);
+                    calls = [];
+                    for (let tick = 0; tick < chart.beat; tick++) updateDragonDance();
+                    const retryStartsOnBeat = calls.some((call) => call.subdivision === 0 && call.tick === chart.beat && call.beatIndex === 0);
+                    return { synchronized, waitsForFinalBeat, finalBeat, retryStartsOnBeat };
+                } finally {
+                    RoninAudio.playDanceStep = oldPlay;
+                    danceRun = oldRun; danceInput = oldInput; gameMode = oldMode;
+                    setDanceControlsVisible(gameMode === "dragon-dance");
+                }
+            })()`);
+            check("each dance round and secret chart plays its drum on the tap beat", danceMusicChecks.synchronized && danceMusicChecks.retryStartsOnBeat, JSON.stringify(danceMusicChecks));
+            check("an early final tap keeps the music aligned through the last beat", danceMusicChecks.waitsForFinalBeat && danceMusicChecks.finalBeat, JSON.stringify(danceMusicChecks));
+            const audioFrame = document.createElement("iframe");
+            audioFrame.hidden = true;
+            document.body.appendChild(audioFrame);
+            const audioWindow = audioFrame.contentWindow;
+            const tones = [];
+            const gains = [];
+            audioWindow.AudioContext = class {
+                constructor() {
+                    this.state = "running";
+                    this.currentTime = 1;
+                    this.sampleRate = 8;
+                    this.destination = {};
+                }
+                createGain() {
+                    const gain = { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+                    gains.push(gain);
+                    return { gain, connect() {} };
+                }
+                createBuffer() { return { getChannelData: () => new Float32Array(8) }; }
+                createOscillator() {
+                    let frequency = 0;
+                    return {
+                        type: "sine",
+                        frequency: { setValueAtTime(value) { frequency = value; }, exponentialRampToValueAtTime() {} },
+                        connect() {},
+                        start() { tones.push({ frequency, type: this.type }); },
+                        stop() {}
+                    };
+                }
+            };
+            const audioScript = audioFrame.contentDocument.createElement("script");
+            audioScript.src = new URL("../js/audio.js?v=47", window.location.href).href;
+            await new Promise((resolve, reject) => {
+                audioScript.onload = resolve;
+                audioScript.onerror = () => reject(new Error("Could not load audio test script"));
+                audioFrame.contentDocument.head.appendChild(audioScript);
+            });
+            const audioTest = (code) => audioWindow.eval(code);
+            audioTest(`RoninAudio.unlock(); RoninAudio.observe({ started: true, mode: "dragon-dance", sub: "dance-playing", menu: false, land: "busan" });`);
+            const themes = [];
+            for (let secret = 0; secret < 2; secret++) {
+                for (let round = 0; round < 3; round++) {
+                    const start = tones.length;
+                    audioTest(`RoninAudio.playDanceStep(${round}, ${Boolean(secret)}, 0, 0, 60)`);
+                    themes.push(tones.slice(start).map((tone) => tone.type + ":" + Math.round(tone.frequency)).join(","));
+                }
+            }
+            const distinctMusic = new Set(themes).size === 6 && gains[2].value === 0 && gains[3].value === 1;
+            audioTest(`RoninAudio.setVolumes({ music: 0, sfx: 0, muted: false })`);
+            const silentVolume = gains[1].value === 0;
+            audioTest(`RoninAudio.setVolumes({ music: 1, sfx: 0, muted: true })`);
+            const beforeMute = tones.length;
+            audioTest(`RoninAudio.playDanceStep(0, false, 1, 0, 90)`);
+            const muted = gains[0].value === 0 && tones.length === beforeMute;
+            audioTest(`RoninAudio.setVolumes({ music: 1, sfx: 0, muted: false }); RoninAudio.observe({ started: true, mode: "dragon-dance", sub: "dance-playing", menu: true, land: "busan" });`);
+            const paused = gains[3].value === 0;
+            audioTest(`RoninAudio.observe({ started: true, mode: "dragon-dance", sub: "dance-playing", menu: false, land: "busan" });`);
+            const resumed = gains[3].value === 1 && gains[2].value === 0;
+            audioTest(`RoninAudio.observe({ started: true, mode: "dragon-dance", sub: "dance-round-clear", menu: false, land: "busan" });`);
+            const ambientResumes = gains[2].value === 1 && gains[3].value === 0;
+            audioTest(`RoninAudio.observe({ started: false })`);
+            audioFrame.remove();
+            check("dance rounds synthesize distinct music without overlapping ambient music", distinctMusic, JSON.stringify(themes));
+            check("dance music respects mute, volume, pause and round transitions", silentVolume && muted && paused && resumed && ambientResumes);
             const cartCoinChecks = run(`(() => {
                 const oldRun = sakurajimaRun;
                 const oldInput = sakurajimaInput;

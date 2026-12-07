@@ -5,6 +5,8 @@ const RoninAudio = (function () {
     let context = null;
     let master = null;
     let musicBus = null;
+    let ambientBus = null;
+    let danceBus = null;
     let sfxBus = null;
     let noiseBuffer = null;
     let schedulerId = null;
@@ -37,6 +39,18 @@ const RoninAudio = (function () {
         // Kagoshima: warrior land, steady taiko under a dark in-scale melody.
         kagoshima: { scale: IN, root: 98, bpm: 92, octaves: [1, 2], rest: 0.4, wave: "triangle", droneRatio: 0.5, drum: 4 }
     };
+    const DANCE_THEMES = [
+        [
+            { root: 220, wave: "triangle", melody: [0, 4, 7, 4, 2, 5, 7, 9] },
+            { root: 246.94, wave: "triangle", melody: [0, 7, 4, 9, 7, 4, 2, 5] },
+            { root: 261.63, wave: "sawtooth", melody: [0, 7, 9, 4, 7, 12, 9, 5] }
+        ],
+        [
+            { root: 196, wave: "square", melody: [0, 3, 7, 10, 7, 3, 5, 7] },
+            { root: 220, wave: "square", melody: [0, 7, 10, 7, 5, 9, 7, 3] },
+            { root: 233.08, wave: "sawtooth", melody: [0, 7, 12, 10, 7, 5, 10, 7] }
+        ]
+    ];
     let step = 0;
 
     function ensureContext() {
@@ -54,7 +68,11 @@ const RoninAudio = (function () {
         context = new Ctor();
         master = context.createGain();
         musicBus = context.createGain();
+        ambientBus = context.createGain();
+        danceBus = context.createGain();
         sfxBus = context.createGain();
+        ambientBus.connect(musicBus);
+        danceBus.connect(musicBus);
         musicBus.connect(master);
         sfxBus.connect(master);
         master.connect(context.destination);
@@ -231,7 +249,7 @@ const RoninAudio = (function () {
 
     function pluck(frequency, time, gainValue, wave) {
 
-        tone(frequency, 1.4, { type: wave, gain: gainValue, at: time, attack: 0.008, bus: musicBus });
+        tone(frequency, 1.4, { type: wave, gain: gainValue, at: time, attack: 0.008, bus: ambientBus });
     }
 
     function scheduleBeat(time) {
@@ -244,12 +262,12 @@ const RoninAudio = (function () {
 
         if (beat % 16 === 0) {
             tone(settings.root * settings.droneRatio, 60 / settings.bpm * 16, {
-                type: "sine", gain: 0.45, at: time, attack: 1.5, bus: musicBus
+                type: "sine", gain: 0.45, at: time, attack: 1.5, bus: ambientBus
             });
         }
 
         if (settings.drum && beat % settings.drum === 0) {
-            tone(130, 0.18, { type: "sine", gain: settings.drum === 2 ? 0.9 : 0.6, at: time, slideTo: 45, bus: musicBus });
+            tone(130, 0.18, { type: "sine", gain: settings.drum === 2 ? 0.9 : 0.6, at: time, slideTo: 45, bus: ambientBus });
         }
 
         if (Math.random() > settings.rest) {
@@ -298,6 +316,35 @@ const RoninAudio = (function () {
         }
     }
 
+    function playDanceStep(round, secret, beatIndex, subdivision, beatFrames) {
+
+        const audio = ensureContext();
+        if (!audio || volume.muted || audio.state !== "running") {
+            return;
+        }
+
+        const theme = DANCE_THEMES[secret ? 1 : 0][round];
+        const duration = Math.min(0.55, beatFrames / 60 * 0.45);
+        const pitch = theme.melody[beatIndex % theme.melody.length];
+
+        if (subdivision === 0) {
+            tone(145, 0.16, { type: "sine", gain: 0.65, slideTo: 55, bus: danceBus });
+            tone(theme.root * Math.pow(2, pitch / 12), duration, {
+                type: theme.wave, gain: 0.3, bus: danceBus
+            });
+            if (beatIndex % 2 === 0) {
+                tone(theme.root / 2, duration, { type: "triangle", gain: 0.3, bus: danceBus });
+            }
+        } else if (subdivision === 2) {
+            const nextPitch = theme.melody[(beatIndex + 1) % theme.melody.length];
+            tone(theme.root * Math.pow(2, nextPitch / 12), duration * 0.7, {
+                type: theme.wave, gain: 0.15, bus: danceBus
+            });
+        } else if (secret || round > 0) {
+            tone(theme.root * 2, 0.05, { type: "sine", gain: 0.08, bus: danceBus });
+        }
+    }
+
     function moodFor(state) {
 
         if (state.mode === "boss" || state.mode === "boss-result" || state.mode === "final-restraint") {
@@ -338,10 +385,19 @@ const RoninAudio = (function () {
 
         if (!state.started) {
             setMood(null);
+            if (context) {
+                ambientBus.gain.value = 0;
+                danceBus.gain.value = 0;
+            }
             return;
         }
 
-        setMood(moodFor(state));
+        const dancePlaying = state.mode === "dragon-dance" && state.sub === "dance-playing";
+        setMood(dancePlaying ? null : moodFor(state));
+        if (context) {
+            ambientBus.gain.value = dancePlaying ? 0 : 1;
+            danceBus.gain.value = dancePlaying && !state.menu ? 1 : 0;
+        }
 
         if (!last || !last.started) {
             return;
@@ -444,6 +500,7 @@ const RoninAudio = (function () {
     return {
         observe,
         play: playEffect,
+        playDanceStep,
         unlock,
         setVolumes(settings) {
             volume.music = settings.music;

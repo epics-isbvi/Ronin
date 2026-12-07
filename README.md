@@ -12,7 +12,7 @@ Press **O** or choose **Objectives** from the pause menu to see the current goal
 
 In Inventory, choose the Items tab and select the shovel or fishing rod to equip or unequip it (tap it, or use Up/Down and Space). Interact to use it on soil or beside water; nearby people and objects take priority. The Hakodate armor still requires the rod, line and hook.
 
-In the dance, press the displayed direction when the moving marker reaches the green end of the bar. For the optional K-pop dance, listen behind the eastern side of the Busan stage. In the minecart, change lanes with Left/Right, jump with Up and duck with Down. Blue cross-marked coins must be collected while jumping; collect every coin and finish the run to find the hidden cache.
+In the dance, press the displayed direction when the moving marker reaches the green end of the bar, in time with the drum. Each round has its own music and tempo. For the optional K-pop dance, listen behind the eastern side of the Busan stage. In the minecart, change lanes with Left/Right, jump with Up and duck with Down. Blue cross-marked coins must be collected while jumping; collect every coin and finish the run to find the hidden cache.
 
 After returning to Tokyo from Kagoshima, use Tokyo's west gate to travel back to Kagoshima. The east gate still leads to Hakodate.
 

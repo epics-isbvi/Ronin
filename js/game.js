@@ -376,6 +376,7 @@ function beginDragonDanceRound(roundIndex) {
     danceRun.step = 0;
     danceRun.roundHits = 0;
     danceRun.roundScore = 0;
+    danceRun.pendingCompletion = false;
     danceRun.feedback = "Find the beat!";
     danceRun.feedbackKind = "neutral";
     danceRun.feedbackTimer = 60;
@@ -515,7 +516,11 @@ function resolveDragonDanceInput(direction) {
     run.step++;
 
     if (run.step >= chart.notes.length) {
-        settleDragonDanceRound();
+        if (run.tick < beat) {
+            run.pendingCompletion = true;
+        } else {
+            settleDragonDanceRound();
+        }
     }
 }
 
@@ -646,6 +651,17 @@ function updateDragonDance() {
 
     run.tick++;
     const chart = getDragonDanceRounds(run)[run.round];
+    const phase = run.tick % chart.beat;
+    const subdivision = [0, Math.round(chart.beat / 4), Math.round(chart.beat / 2), Math.round(chart.beat * 3 / 4)].indexOf(phase);
+    if (subdivision !== -1) {
+        RoninAudio.playDanceStep(run.round, run.secret, Math.floor((run.tick - 1) / chart.beat), subdivision, chart.beat);
+    }
+    if (run.pendingCompletion) {
+        if (run.tick >= chart.notes.length * chart.beat) {
+            settleDragonDanceRound();
+        }
+        return;
+    }
     const beat = (run.step + 1) * chart.beat;
 
     if (run.step < chart.notes.length && run.tick > beat + DANCE_GOOD_WINDOW) {
@@ -10545,7 +10561,7 @@ function drawDragonDance() {
     const rounds = getDragonDanceRounds(run);
     const round = rounds[run.round];
     const tick = run.tick || 0;
-    const nextBeat = (run.step + 1) * round.beat;
+    const nextBeat = Math.min(run.step + 1, round.notes.length) * round.beat;
     const beatProgress = Math.max(0, Math.min(1, 1 - (nextBeat - tick) / round.beat));
     const requiredHits = Math.ceil(round.notes.length * DANCE_REQUIRED_ACCURACY);
 
@@ -10675,7 +10691,7 @@ function drawDragonDance() {
         ctx.fillStyle = "#ffffff";
         ctx.font = "9px Arial";
         ctx.fillText("Press the first arrow when the marker reaches green.", 160, 112);
-        ctx.fillText("Hit 80% each round. The beat gets faster!", 160, 127);
+        ctx.fillText("Tap with the drum. 80% to pass; it speeds up!", 160, 127);
         ctx.fillText("Space or tap any arrow to begin. B leaves.", 160, 148);
     } else if (run.state === "round-clear") {
         ctx.fillStyle = "rgba(18, 21, 28, 0.88)";
