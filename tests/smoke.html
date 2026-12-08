@@ -60,6 +60,60 @@
             check("game starts for a user", run("gameStarted") === true, game.roninErrors.join(" | "));
             check("login screen hidden after start", game.document.getElementById("loginScreen").hidden);
 
+            const featureChecks = run(`(() => {
+                const old = {
+                    mode: gameMode, shrineRun, shrineInput, pagodaRun, pagodaInput,
+                    teaRun, teaInput, fishing, fishingInput, nagasakiActivity, nagasakiInput,
+                    activeInteraction, pickupAnimation
+                };
+                const results = [];
+                const exercise = (name, start, readState, expected) => {
+                    try {
+                        start();
+                        const handler = gameModeHandlers[gameMode];
+                        draw();
+                        handler.onKey(" ");
+                        handler.update();
+                        const started = readState() === expected;
+                        draw();
+                        handler.onKey("escape");
+                        handler.update();
+                        results.push({ name, passed: started && gameMode === "explore" });
+                    } catch (error) {
+                        results.push({ name, passed: false, detail: error.message });
+                    }
+                };
+                try {
+                    exercise("shrine starts, draws and exits", startShrineRun, () => shrineRun.state, "running");
+                    exercise("pagoda starts, draws and exits", startPagoda, () => pagodaRun.state, "playing");
+                    exercise("tea starts, draws and exits", () => {
+                        startTea();
+                        teaRun.cursor = teaRun.options.indexOf(0);
+                    }, () => teaRun.state, "feedback");
+                    exercise("fishing starts, draws and exits", () => {
+                        startFishing();
+                        fishing.tokyo = false;
+                    }, () => fishing.state, "casting");
+                    for (const [type, state] of [
+                        ["bonsai", "trimming"], ["gravel", "raking"], ["water", "routing"],
+                        ["lantern", "cleaning"], ["bells", "hanging"]
+                    ]) {
+                        exercise("Nagasaki " + type + " starts, draws and exits",
+                            () => startNagasakiActivity(type), () => nagasakiActivity.state, state);
+                    }
+                } finally {
+                    gameMode = old.mode;
+                    shrineRun = old.shrineRun; shrineInput = old.shrineInput;
+                    pagodaRun = old.pagodaRun; pagodaInput = old.pagodaInput;
+                    teaRun = old.teaRun; teaInput = old.teaInput;
+                    fishing = old.fishing; fishingInput = old.fishingInput;
+                    nagasakiActivity = old.nagasakiActivity; nagasakiInput = old.nagasakiInput;
+                    activeInteraction = old.activeInteraction; pickupAnimation = old.pickupAnimation;
+                }
+                return results;
+            })()`);
+            featureChecks.forEach((result) => check(result.name, result.passed, result.detail));
+
             check("objective is produced", typeof run("getCurrentObjective()") === "string" && run("getCurrentObjective()").length > 10);
             const keyNames = run(`[
                 ["hut-key", "Cabin Key"], ["east-key", "Key to Hakodate"],

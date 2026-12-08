@@ -23,9 +23,15 @@ After returning to Tokyo from Kagoshima, use Tokyo's west gate to travel back to
 - `js/audio.js`: procedural music and sound effects
 - `js/settings.js`: volume, key remapping, help screen
 - `js/world.js`: maps, NPC and story data
-- `js/game.js`: gameplay, rendering, accounts and save slots, touch controls, game loop
+- `js/features/`: minigames, combat and Agent K interactions
+- `js/ui/`: objectives, inventory and journal displays
+- `js/rendering/`: character, world and scene drawing
+- `js/accounts.js`: authentication and save functions
+- `js/game.js`: shared gameplay and state, startup and account event handlers, touch controls, game loop
 - `supabase/schema.sql`: database schema
+
+The JavaScript files are classic scripts that share globals. Keep the script order in `index.html`: world data and feature declarations load before `game.js`, which initializes the mode handlers and starts the game.
 
 ## Smoke test
 
-Serve the repo and open `http://localhost:8000/tests/smoke.html`. It loads the game, starts a fake user, updates and draws every scene, checks quest deliveries, Jubei's encounters, boss damage and the objectives page, and reports PASS/FAIL.
+Serve the repo and open `http://localhost:8000/tests/smoke.html`. It loads the game, starts a fake user, updates and draws every scene, checks minigame transitions, quest deliveries, Jubei's encounters, boss damage and the objectives page, and reports PASS/FAIL.
