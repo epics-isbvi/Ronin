@@ -16,6 +16,8 @@ In the dance, press the displayed direction when the moving marker reaches the g
 
 After returning to Tokyo from Kagoshima, use Tokyo's west gate to travel back to Kagoshima. The east gate still leads to Hakodate.
 
+Across the seven journey regions, look for small wayside details away from the main road. These optional observations do not affect progression or saves.
+
 ## Layout
 
 - `index.html`, `style.css`: page, overlays, styling
@@ -34,4 +36,4 @@ The JavaScript files are classic scripts that share globals. Keep the script ord
 
 ## Smoke test
 
-Serve the repo and open `http://localhost:8000/tests/smoke.html`. It loads the game, starts a fake user, updates and draws every scene, checks minigame transitions, quest deliveries, Jubei's encounters, boss damage and the objectives page, and reports PASS/FAIL.
+Serve the repo and open `http://localhost:8000/tests/smoke.html`. It loads the game, starts a fake user, updates and draws every scene, checks regional reachability, minigame transitions, quest deliveries, Jubei's encounters, boss damage and the objectives page, and reports PASS/FAIL.

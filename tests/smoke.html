@@ -114,6 +114,92 @@
             })()`);
             featureChecks.forEach((result) => check(result.name, result.passed, result.detail));
 
+            const regionalChecks = run(`(() => {
+                const old = {
+                    scene: currentScene, mode: gameMode, player: { ...player }, camera: { ...camera },
+                    interaction: activeInteraction, flags: { ...worldState.flags },
+                    inventory: [...worldState.inventory], debug: DEBUG_UNLOCK_GATES
+                };
+                const results = [];
+                try {
+                    Object.keys(worldState.flags).forEach((key) => delete worldState.flags[key]);
+                    worldState.inventory.length = 0;
+                    DEBUG_UNLOCK_GATES = false;
+                    activeInteraction = null;
+                    gameMode = "explore";
+                    for (const scene of journeyLands) {
+                        currentScene = scene;
+                        const checkReachability = () => {
+                            const targets = interactables.filter((entry) =>
+                                entry.scene === scene && isInteractionVisible(entry));
+                            const seen = new Set(["48,176"]);
+                            const reachable = new Set();
+                            const queue = [[48, 176]];
+                            for (let index = 0; index < queue.length; index++) {
+                                const [x, y] = queue[index];
+                                player.x = x;
+                                player.y = y;
+                                const nearby = getNearbyInteraction();
+                                if (nearby) reachable.add(nearby.id);
+                                for (const [dx, dy] of [[8, 0], [-8, 0], [0, 8], [0, -8]]) {
+                                    const nextX = x + dx, nextY = y + dy;
+                                    const key = nextX + "," + nextY;
+                                    if (!seen.has(key) && canMoveTo(nextX, nextY)) {
+                                        seen.add(key);
+                                        queue.push([nextX, nextY]);
+                                    }
+                                }
+                            }
+                            return targets.filter((entry) => !reachable.has(entry.id)).map((entry) => entry.id);
+                        };
+                        const missing = checkReachability();
+                        const discovery = regionalDiscoveries.find((entry) => entry.scene === scene);
+                        results.push({
+                            name: scene + " exits, visible interactions and discovery are reachable",
+                            passed: Boolean(discovery && !discovery.setsFlag && missing.length === 0),
+                            detail: missing.join(", ")
+                        });
+                        Object.assign(worldState.flags, {
+                            "sakata-pagoda-cleared": true, "agent-k-sakata-key-found": true,
+                            "nagasaki-bonsai-complete": true, "nagasaki-gravel-complete": true,
+                            "nagasaki-water-complete": true, "nagasaki-lantern-complete": true,
+                            "nagasaki-bells-complete": true, "dragon-dance-completed": true
+                        });
+                        const laterMissing = checkReachability();
+                        results.push({
+                            name: scene + " later-story interactions remain reachable",
+                            passed: laterMissing.length === 0,
+                            detail: laterMissing.join(", ")
+                        });
+                        Object.keys(worldState.flags).forEach((key) => delete worldState.flags[key]);
+                        player.x = regionalEnvironments[scene].discovery.x - 12;
+                        player.y = regionalEnvironments[scene].discovery.y - 12;
+                        updateCamera();
+                        const mapBefore = JSON.stringify(regionalMaps[scene]);
+                        const saveBefore = JSON.stringify(getSaveData());
+                        drawRegionalEnvironment();
+                        results.push({
+                            name: scene + " environmental rendering leaves terrain and save state unchanged",
+                            passed: mapBefore === JSON.stringify(regionalMaps[scene]) &&
+                                saveBefore === JSON.stringify(getSaveData())
+                        });
+                    }
+                } finally {
+                    currentScene = old.scene;
+                    gameMode = old.mode;
+                    Object.assign(player, old.player);
+                    Object.assign(camera, old.camera);
+                    activeInteraction = old.interaction;
+                    Object.keys(worldState.flags).forEach((key) => delete worldState.flags[key]);
+                    Object.assign(worldState.flags, old.flags);
+                    worldState.inventory.length = 0;
+                    worldState.inventory.push(...old.inventory);
+                    DEBUG_UNLOCK_GATES = old.debug;
+                }
+                return results;
+            })()`);
+            regionalChecks.forEach((result) => check(result.name, result.passed, result.detail));
+
             check("objective is produced", typeof run("getCurrentObjective()") === "string" && run("getCurrentObjective()").length > 10);
             const keyNames = run(`[
                 ["hut-key", "Cabin Key"], ["east-key", "Key to Hakodate"],

@@ -523,6 +523,7 @@ function drawRegionScene() {
         waterHighlight: region.waterHighlight || "#6d98a5"
     });
 
+    drawRegionalEnvironment();
     drawDugTiles();
     if (currentScene === "hakodate") {
         drawGoryokaku();
